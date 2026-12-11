@@ -7,10 +7,11 @@ simultaneously in Cursor, Claude Code, and Antigravity.
 Projects connect via symlinks — they can live anywhere on disk.
 
 ## Rules — automatically injected
-All rules live in `./mesh/rules/`. They are automatically inlined into
-`.claude/projects-context.md` on every sync (SessionStart hook or
-`bin/sync_symlinks.py`).
-Claude Code reads them without manual intervention.
+All rules live in `./mesh/rules/`. Every sync (SessionStart hook or
+`bin/sync_symlinks.py`) copies the workspace rules and the always-on domain
+rules into `.claude/rules/maicelium/`, which Claude Code loads natively at
+launch and reloads after compaction. Never edit those copies: edit `mesh/rules/`
+or the owning layer.
 
 ## Available skills
 Canonical source: `./mesh/skills/`.
@@ -70,24 +71,20 @@ paths and tech stacks before running /add_project.
 Always respond in Spanish. Code and technical artifacts stay in English.
 
 ## Project-specific context
-`.claude/projects-context.md` is auto-generated and contains all workspace
-rules and active project rules inlined. It is regenerated automatically via
-the `SessionStart` hook (runs `bin/sync_symlinks.py` on every new conversation)
+`.claude/projects-context.md` is auto-generated and holds the rules and skills
+index of each active project. It is regenerated automatically via the
+`SessionStart` hook (runs `bin/sync_symlinks.py` on every new conversation)
 and on every `/add_project` or `/remove_project`.
 
-**IMPORTANT — mandatory at every session start:**
-The SessionStart hook only syncs and regenerates the file; it does NOT inject
-its contents into context. You MUST explicitly read the file before doing any work:
+The workspace and domain rules are not in it: they load natively from
+`.claude/rules/maicelium/`. If they are missing from your context (a fresh
+clone, an untrusted folder or a failed sync), read them there, or from
+`mesh/rules/*.mdc` and `mesh/rules/_domains/`.
 
-```
-Read .claude/projects-context.md
-```
-
-The file is large (currently ~2500 lines) and must NOT be read whole. It opens
-with a generated reading index listing every section, its tier, and its exact
-line range. Read the index first, then:
-- read every row marked `always` (the workspace and domain rules), and
-- read only the `on-demand` row for the project you are working on.
+When you work on a project, read its section of `.claude/projects-context.md`.
+Do not read the file whole: it opens with a generated reading index listing
+every section and its exact line range. Read the index, then only the row of
+the project you are working on.
 
 Never hardcode line numbers from a previous session: the index is regenerated
 with the content on every sync, so it is the only ranges that are current.

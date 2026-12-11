@@ -32,6 +32,8 @@ Both issues are mitigated as of this branch (fix/hook-truncation-KI-001, TR-10 /
 
 The assistant receives a concise message and must explicitly `Read .claude/projects-context.md` to load the full context. Both `bin/init.py` (the generator) and the committed `.claude/settings.json` have been updated and are byte-consistent.
 
+**Superseded for the always tier (#79).** Workspace and always-on domain rules no longer depend on this read: sync copies them into `.claude/rules/maicelium/`, which Claude Code loads natively. The hook line now says where those rules are and keeps the read instruction only for project sections and as a fallback.
+
 **CP1252 safety.** The failure-branch message now uses an ASCII hyphen (`-`) instead of an em-dash. The command string is fully ASCII-safe (`cmd.isascii()` is `True`). Regression tests lock this behavior.
 
 **Dedup mechanism.** The `context_inline: false` project flag suppresses inlining a project's rules/skills when it is already covered by a mesh layer. A project covered by a mesh layer should be flagged in `WORKSPACE.md`:

@@ -8,6 +8,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -403,10 +404,9 @@ def _render_reading_index(sections, body_lines, offset):
     lines = [
         _INDEX_START + "\n",
         f"> **Do not read this file whole — it is {total} lines.**\n",
-        "> Read every `always` row before starting work. Read an `on-demand`\n",
-        "> row only when the task touches it, addressing it by the line range\n",
-        "> below (`Read` with `offset` and `limit`). Ranges are regenerated with\n",
-        "> the content, so they cannot go stale.\n",
+        "> Read only the section of the project you are working on, addressing\n",
+        "> it by the line range below (`Read` with `offset` and `limit`). Ranges\n",
+        "> are regenerated with the content, so they cannot go stale.\n",
         "\n",
         "| Lines | Tier | Section |\n",
         "|---|---|---|\n",
@@ -423,18 +423,15 @@ def _render_reading_index(sections, body_lines, offset):
 def regenerate_claude_context(root):
     """Regenerate .claude/projects-context.md from mesh/ and projects/.
 
-    Writes a markdown file with workspace rules (from mesh/rules/*.mdc) and
-    per-project sections containing inlined rules, a skills index, and a
-    project-data index. Mirrors _regenerate_claude_context from bin/_lib.sh,
+    Writes a markdown file with per-project sections containing inlined rules,
+    a skills index, and a project-data index. Mirrors _regenerate_claude_context from bin/_lib.sh,
     except that skill bodies are no longer inlined when the skill registers
     natively under .claude/skills/ (see _emit_project).
 
     The file opens with a generated reading index giving every section's line
-    range and tier, so a reader can load the always-on rules and the one
-    active project instead of the whole file. Rules reach here only when they
-    are always-on already: ``alwaysApply: false`` excludes a domain rule
-    upstream in ``_is_opt_out``, so the per-project sections carry the
-    on-demand tier.
+    range, so a reader can load the one active project instead of the whole
+    file. The always tier (workspace and domain rules) is not written here:
+    ``regenerate_claude_rules`` delivers it as native Claude Code rules.
     """
     claude_dir = os.path.join(root, ".claude")
     os.makedirs(claude_dir, exist_ok=True)
@@ -450,60 +447,14 @@ def regenerate_claude_context(root):
     def open_section(title, tier):
         sections.append((title, tier, _count_lines(out) + 1))
 
-    # ── Workspace rules (mesh/rules/*.mdc) ────────────────────────────────────
-    open_section("Workspace Rules", "always")
-    out.append("## Workspace Rules\n")
+    # The always tier (workspace and domain rules) is not inlined here: it
+    # reaches Claude Code natively as .claude/rules/maicelium/, written by
+    # regenerate_claude_rules. This file keeps the on-demand tier only.
+    out.append(
+        "Workspace and domain rules load natively from `.claude/rules/maicelium/`;\n"
+        "this file holds the per-project sections only.\n"
+    )
     out.append("\n")
-    mesh_rules_glob = os.path.join(root, "mesh", "rules", "*.mdc")
-    for rule_path in sorted(glob.glob(mesh_rules_glob)):
-        if not os.path.isfile(rule_path):
-            continue
-        name = os.path.basename(rule_path)[: -len(".mdc")]
-        out.append(f"### {name}\n")
-        out.append("\n")
-        out.append(_strip_frontmatter(_read_text(rule_path)))
-        out.append("\n")
-
-    # ── Domain Rules (mesh/rules/_domains/<domain>/*.mdc) ────────────────────
-    # Rules in _domains/ are opt-out by default: a rule is inlined UNLESS its
-    # frontmatter explicitly sets `alwaysApply: false`.
-    # Sorted deterministically: domain dir first, then filename.
-    # The `seen` set (by realpath inode) guards against a flat-tier symlink and
-    # a _domains/ file resolving to the same physical file.  It does NOT protect
-    # against two distinct files that share the same <domain>/<rule> heading
-    # name — callers must avoid shipping duplicate-named files across layers.
-    domains_dir = os.path.join(root, "mesh", "rules", "_domains")
-    domain_rules_out = []
-    if os.path.isdir(domains_dir):
-        seen_domain = set()
-        for domain in sorted(os.listdir(domains_dir)):
-            domain_path = os.path.join(domains_dir, domain)
-            if not os.path.isdir(domain_path):
-                continue
-            for fname in sorted(os.listdir(domain_path)):
-                if not fname.endswith(".mdc"):
-                    continue
-                rule_path = os.path.join(domain_path, fname)
-                if not os.path.isfile(rule_path):
-                    continue
-                real = os.path.realpath(rule_path)
-                if real in seen_domain:
-                    continue
-                seen_domain.add(real)
-                content = _read_text(rule_path)
-                if _is_opt_out(content):
-                    continue
-                rule_name = fname[: -len(".mdc")]
-                domain_rules_out.append(f"### {domain}/{rule_name}\n")
-                domain_rules_out.append("\n")
-                domain_rules_out.append(_strip_frontmatter(content))
-                domain_rules_out.append("\n")
-
-    if domain_rules_out:
-        open_section("Domain Rules", "always")
-        out.append("## Domain Rules\n")
-        out.append("\n")
-        out.extend(domain_rules_out)
 
     # ── Active projects ──────────────────────────────────────────────────────
     open_section("Active Projects", "on-demand")
@@ -533,3 +484,125 @@ def regenerate_claude_context(root):
 
     with open(outfile, "w", encoding="utf-8") as f:
         f.write("".join(_PREAMBLE + index + out))
+
+
+# ── Always tier as native Claude Code rules (#79) ───────────────────────────
+
+CLAUDE_RULES_SUBDIR = os.path.join(".claude", "rules", "maicelium")
+_TMP_PREFIX = ".tmp-"
+
+
+def _always_tier_rules(root):
+    """Return ``{file name: content}`` for the always tier, frontmatter dropped.
+
+    Selection is the one Claude Code always had through projects-context.md:
+    every ``mesh/rules/*.mdc`` whatever its ``alwaysApply``, plus each
+    ``mesh/rules/_domains/<d>/*.mdc`` unless its frontmatter says
+    ``alwaysApply: false``, deduplicated by real path. Client rules
+    (``mesh/rules/_clients/``) are never included: they stay in the
+    on-demand section of their project.
+    """
+    rules = {}
+    for rule_path in sorted(glob.glob(os.path.join(root, "mesh", "rules", "*.mdc"))):
+        if not os.path.isfile(rule_path):
+            continue
+        name = os.path.basename(rule_path)[: -len(".mdc")]
+        rules[f"{name}.md"] = _strip_frontmatter(_read_text(rule_path))
+
+    domains_dir = os.path.join(root, "mesh", "rules", "_domains")
+    if os.path.isdir(domains_dir):
+        seen = set()
+        for domain in sorted(os.listdir(domains_dir)):
+            domain_path = os.path.join(domains_dir, domain)
+            if not os.path.isdir(domain_path):
+                continue
+            for fname in sorted(os.listdir(domain_path)):
+                rule_path = os.path.join(domain_path, fname)
+                if not fname.endswith(".mdc") or not os.path.isfile(rule_path):
+                    continue
+                real = os.path.realpath(rule_path)
+                if real in seen:
+                    continue
+                seen.add(real)
+                content = _read_text(rule_path)
+                if _is_opt_out(content):
+                    continue
+                rules[f"domain--{domain}--{fname[: -len('.mdc')]}.md"] = _strip_frontmatter(content)
+    return rules
+
+
+def _write_text_atomic(path, text):
+    """Write ``text`` as UTF-8 with LF newlines, replacing ``path`` atomically."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=_TMP_PREFIX, suffix=".part")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def regenerate_claude_rules(root):
+    """Write the always tier into ``.claude/rules/maicelium/`` as real copies.
+
+    Claude Code loads unscoped ``.claude/rules/*.md`` at launch and reloads them
+    after compaction, so the rules no longer depend on the agent reading a file.
+    Copies, not symlinks: a link resolving outside the workspace (a layer) is an
+    external import that needs approval.
+
+    The folder is owned by this generator: a file is written only when its
+    content changed, and anything else in the folder is removed. Nothing outside
+    it is touched. A symlink or a file in place of the folder is refused, since
+    pruning it could delete files elsewhere.
+
+    Returns the changes as ``(action, name)`` pairs, ``action`` being ``write``
+    or ``remove``; an empty list means nothing changed.
+    """
+    target = os.path.join(root, CLAUDE_RULES_SUBDIR)
+    if os.path.islink(target) or (os.path.lexists(target) and not os.path.isdir(target)):
+        sys.stderr.write(
+            f"  Warning: {CLAUDE_RULES_SUBDIR.replace(os.sep, '/')} is not a plain folder; "
+            "rules not generated. Remove it and run mai sync.\n"
+        )
+        return []
+    os.makedirs(target, exist_ok=True)
+
+    wanted = _always_tier_rules(root)
+    changes = []
+    for name in sorted(os.listdir(target)):
+        # Another sync starting at the same time may own a temp file here.
+        if name in wanted or name.startswith(_TMP_PREFIX):
+            continue
+        path = os.path.join(target, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+        except FileNotFoundError:
+            continue  # a concurrent sync removed it first
+        changes.append(("remove", name))
+
+    for name, text in wanted.items():
+        path = os.path.join(target, name)
+        if os.path.islink(path):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+        elif os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                with open(path, "rb") as f:
+                    if f.read() == text.encode("utf-8"):
+                        continue
+            except OSError:
+                pass
+        _write_text_atomic(path, text)
+        changes.append(("write", name))
+    return changes

@@ -77,6 +77,7 @@ _WS_GENERATED_FILES = (
 )
 _WS_GENERATED_DIRS = (
     (".claude", "skills"),
+    (".claude", "rules", "maicelium"),
     (".cursor",),
     (".agents",),
     (".antigravity",),

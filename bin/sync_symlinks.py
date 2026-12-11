@@ -24,6 +24,7 @@ from typing import List
 from _lib.context import (
     regenerate_claude_context,
     regenerate_claude_local_settings,
+    regenerate_claude_rules,
     regenerate_workspace_file,
 )
 from _lib.conventions import load_conventions
@@ -1035,6 +1036,9 @@ def main(argv=None, root=None):
     # 7. Post-actions (file generators, not part of the action plan)
     _generate_mcp_configs(root)
     regenerate_claude_context(root)
+    rule_changes = regenerate_claude_rules(root)
+    if rule_changes:
+        print(f"  .claude/rules/maicelium/ updated ({len(rule_changes)} change(s))")
     _ensure_claude_md_context_reference(root)
     regenerate_workspace_file(root)
     regenerate_claude_local_settings(root)

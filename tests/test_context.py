@@ -5,6 +5,7 @@ import os
 from _lib.context import (
     regenerate_claude_context,
     regenerate_claude_local_settings,
+    regenerate_claude_rules,
     regenerate_workspace_file,
 )
 from _marks import requires_symlink
@@ -275,62 +276,248 @@ def test_regenerate_claude_context_empty_workspace(tmp_path):
     assert os.path.isfile(outfile)
     content = open(outfile, encoding="utf-8").read()
     assert "# mAIcelium Agent Context" in content
-    assert "## Workspace Rules" in content
     assert "## Active Projects" in content
     assert "_No active projects._" in content
 
 
-def test_regenerate_claude_context_with_mesh_rule(tmp_path):
+def test_projects_context_has_no_always_sections(tmp_path):
+    """The always tier is delivered as .claude/rules/maicelium/ (#79), so the
+    context file keeps only the on-demand project sections."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "test.mdc"), "# Test Rule body\nRULE_MARKER_A1\n")
+    _write(
+        os.path.join(root, "mesh", "rules", "_domains", "software", "coding.mdc"),
+        "# Coding\nDOMAIN_MARKER_B2\n",
+    )
+    regenerate_claude_context(root)
+    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
+    assert "## Workspace Rules" not in content
+    assert "## Domain Rules" not in content
+    assert "**always**" not in content
+    assert "RULE_MARKER_A1" not in content
+    assert "DOMAIN_MARKER_B2" not in content
+    assert ".claude/rules/maicelium/" in content, "the file must say where the rules are"
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# regenerate_claude_rules — the always tier as native Claude Code rules (#79)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _rules_dir(root):
+    return os.path.join(root, ".claude", "rules", "maicelium")
+
+
+def _generated(root):
+    """Return {file name: text} for every file in .claude/rules/maicelium/."""
+    out = {}
+    d = _rules_dir(root)
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        with open(os.path.join(d, name), "rb") as f:
+            out[name] = f.read().decode("utf-8")
+    return out
+
+
+def test_claude_rules_native_rule_copied_without_frontmatter(tmp_path):
     root = str(tmp_path)
     _write(
         os.path.join(root, "mesh", "rules", "test.mdc"),
-        "---\ndescription: A test rule\n---\n\n# Test Rule body\nThis is the body.\n",
+        "---\ndescription: A test rule\nalwaysApply: true\n---\n\n# Test Rule body\nThis is the body.\n",
     )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "### test" in content
-    assert "# Test Rule body" in content
-    assert "This is the body." in content
-    # Frontmatter must NOT appear
-    assert "description: A test rule" not in content
+    regenerate_claude_rules(root)
+    assert _generated(root) == {"test.md": "\n# Test Rule body\nThis is the body.\n"}
 
 
-def test_regenerate_claude_context_strips_yaml_frontmatter(tmp_path):
+def test_claude_rules_rule_without_frontmatter_is_verbatim(tmp_path):
     root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "alpha.mdc"),
-        "---\nkey: val\n---\nactual content\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "actual content" in content
-    assert "key: val" not in content
-    # The literal closing delim of frontmatter must be stripped too
-    rules_section_start = content.index("### alpha")
-    rules_section = content[rules_section_start:]
-    assert "---" not in rules_section.split("##", 1)[0]
+    _write(os.path.join(root, "mesh", "rules", "plain.mdc"), "# Plain rule\nNo frontmatter here.\n")
+    regenerate_claude_rules(root)
+    assert _generated(root) == {"plain.md": "# Plain rule\nNo frontmatter here.\n"}
 
 
-def test_regenerate_claude_context_rule_without_frontmatter(tmp_path):
-    """A rule file without a leading frontmatter is emitted verbatim."""
+def test_claude_rules_native_tier_ignores_always_apply(tmp_path):
+    """Every mesh/rules/*.mdc is always-on for Claude, whatever its alwaysApply,
+    as the Workspace Rules section was (regression guard: no gating)."""
     root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "plain.mdc"),
-        "# Plain rule\nNo frontmatter here.\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "# Plain rule" in content
-    assert "No frontmatter here." in content
-
-
-def test_regenerate_claude_context_multiple_rules_sorted(tmp_path):
-    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "x.mdc"), "---\nalwaysApply: false\n---\nFlat body here.\n")
     _write(os.path.join(root, "mesh", "rules", "zebra.mdc"), "zebra body\n")
-    _write(os.path.join(root, "mesh", "rules", "alpha.mdc"), "alpha body\n")
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert content.index("### alpha") < content.index("### zebra")
+    regenerate_claude_rules(root)
+    assert _generated(root) == {"x.md": "Flat body here.\n", "zebra.md": "zebra body\n"}
+
+
+def test_claude_rules_domain_rule_copied(tmp_path):
+    """A _domains rule with no alwaysApply key is generated as domain--<d>--<r>.md."""
+    root = str(tmp_path)
+    _write(
+        os.path.join(root, "mesh", "rules", "_domains", "software", "coding.mdc"),
+        "---\ndescription: Coding standards\nauthor: tester\n---\n\n# Coding Standards\nAlways write tests.\n",
+    )
+    regenerate_claude_rules(root)
+    assert _generated(root) == {
+        "domain--software--coding.md": "\n# Coding Standards\nAlways write tests.\n",
+    }
+
+
+def test_claude_rules_domain_rule_opt_out_excluded(tmp_path):
+    root = str(tmp_path)
+    _write(
+        os.path.join(root, "mesh", "rules", "_domains", "software", "coding.mdc"),
+        "---\ndescription: Coding standards\nalwaysApply: false\n---\n\nAlways write tests.\n",
+    )
+    regenerate_claude_rules(root)
+    assert _generated(root) == {}
+
+
+def test_claude_rules_domain_rule_body_false_still_included(tmp_path):
+    """The opt-out scans the frontmatter only, never the body."""
+    root = str(tmp_path)
+    body = (
+        "---\ndescription: Tricky rule\n---\n\n"
+        "This rule is always applied even if the body says:\n"
+        "alwaysApply: false\n"
+    )
+    _write(os.path.join(root, "mesh", "rules", "_domains", "tricky", "trap.mdc"), body)
+    regenerate_claude_rules(root)
+    assert list(_generated(root)) == ["domain--tricky--trap.md"]
+
+
+def test_claude_rules_never_include_client_rules(tmp_path):
+    """Client rules stay in the project's on-demand section."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "_clients", "acme", "r.mdc"), "client body\n")
+    _write(os.path.join(root, "mesh", "rules", "flat.mdc"), "flat\n")
+    regenerate_claude_rules(root)
+    assert list(_generated(root)) == ["flat.md"]
+
+
+@requires_symlink
+def test_claude_rules_symlinked_domain_rules_followed_and_deduplicated(tmp_path):
+    """Production path: domain rules are symlinks into a layer. They are
+    followed, copied as real files, an opt-out is honoured through the link,
+    and two entries that resolve to the same file are generated once."""
+    root = str(tmp_path)
+    source = tmp_path / "layer" / "rules" / "r.mdc"
+    _write(str(source), "---\nalwaysApply: true\n---\nLAYER_BODY_X9Z3W\n")
+    for domain in ("alpha", "beta"):
+        d = tmp_path / "mesh" / "rules" / "_domains" / domain
+        d.mkdir(parents=True)
+        os.symlink(str(source), str(d / "r.mdc"))
+    opt_out = tmp_path / "layer" / "rules" / "off.mdc"
+    _write(str(opt_out), "---\nalwaysApply: false\n---\nOFF\n")
+    os.symlink(str(opt_out), str(tmp_path / "mesh" / "rules" / "_domains" / "alpha" / "off.mdc"))
+
+    regenerate_claude_rules(root)
+    assert _generated(root) == {"domain--alpha--r.md": "LAYER_BODY_X9Z3W\n"}
+    assert not os.path.islink(os.path.join(_rules_dir(root), "domain--alpha--r.md"))
+
+
+def test_claude_rules_writes_lf_bytes(tmp_path):
+    """Content is written with LF newlines on every platform, so a later sync
+    compares equal and never rewrites the file."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "a.mdc"), "line one\nline two\n")
+    regenerate_claude_rules(root)
+    with open(os.path.join(_rules_dir(root), "a.md"), "rb") as f:
+        assert f.read() == b"line one\nline two\n"
+
+
+def test_claude_rules_second_run_writes_nothing(tmp_path):
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "a.mdc"), "a\n")
+    _write(os.path.join(root, "mesh", "rules", "_domains", "d", "r.mdc"), "r\n")
+    first = regenerate_claude_rules(root)
+    assert sorted(first) == [("write", "a.md"), ("write", "domain--d--r.md")]
+
+    old = 1_000_000_000
+    for name in _generated(root):
+        os.utime(os.path.join(_rules_dir(root), name), (old, old))
+    assert regenerate_claude_rules(root) == []
+    for name in _generated(root):
+        assert os.stat(os.path.join(_rules_dir(root), name)).st_mtime == old
+
+
+def test_claude_rules_changed_source_rewrites_only_that_file(tmp_path):
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "a.mdc"), "a\n")
+    _write(os.path.join(root, "mesh", "rules", "b.mdc"), "b\n")
+    regenerate_claude_rules(root)
+    _write(os.path.join(root, "mesh", "rules", "b.mdc"), "b changed\n")
+    assert regenerate_claude_rules(root) == [("write", "b.md")]
+    assert _generated(root)["b.md"] == "b changed\n"
+
+
+def test_claude_rules_prune_stale_entries_only_inside_the_folder(tmp_path):
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "keep.mdc"), "keep\n")
+    _write(os.path.join(_rules_dir(root), "gone.md"), "stale\n")
+    _write(os.path.join(_rules_dir(root), "old", "nested.md"), "stale\n")
+    own_rule = os.path.join(root, ".claude", "rules", "mine.md")
+    _write(own_rule, "a rule the user tracks\n")
+
+    changes = regenerate_claude_rules(root)
+    assert sorted(changes) == [("remove", "gone.md"), ("remove", "old"), ("write", "keep.md")]
+    assert _generated(root) == {"keep.md": "keep\n"}
+    assert open(own_rule, encoding="utf-8").read() == "a rule the user tracks\n"
+
+
+def test_claude_rules_no_rules_leaves_an_empty_folder(tmp_path):
+    root = str(tmp_path)
+    assert regenerate_claude_rules(root) == []
+    assert os.path.isdir(_rules_dir(root))
+    assert _generated(root) == {}
+
+
+def test_claude_rules_tolerate_a_file_removed_by_a_concurrent_sync(tmp_path, monkeypatch):
+    """Two sessions can start together and prune the same stale file: the one
+    that finds it already gone must carry on, not crash the sync."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "keep.mdc"), "keep\n")
+    os.makedirs(_rules_dir(root))
+    real_listdir = os.listdir
+
+    def listdir_with_a_vanished_entry(path):
+        names = real_listdir(path)
+        if os.path.normcase(str(path)) == os.path.normcase(_rules_dir(root)):
+            names = names + ["already-removed.md"]
+        return names
+
+    monkeypatch.setattr(os, "listdir", listdir_with_a_vanished_entry)
+    assert regenerate_claude_rules(root) == [("write", "keep.md")]
+
+
+def test_claude_rules_leave_another_syncs_temp_file_alone(tmp_path):
+    """A concurrent sync's in-flight temp file is not pruned, or its atomic
+    replace would fail."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "keep.mdc"), "keep\n")
+    in_flight = os.path.join(_rules_dir(root), ".tmp-abc123.part")
+    _write(in_flight, "partial\n")
+    assert regenerate_claude_rules(root) == [("write", "keep.md")]
+    assert os.path.exists(in_flight)
+
+
+@requires_symlink
+def test_claude_rules_refuse_a_symlinked_folder(tmp_path, capsys):
+    """If the folder is a symlink, pruning it would delete files elsewhere."""
+    root = tmp_path / "ws"
+    _write(str(root / "mesh" / "rules" / "a.mdc"), "a\n")
+    elsewhere = tmp_path / "elsewhere"
+    _write(str(elsewhere / "precious.md"), "do not delete\n")
+    (root / ".claude" / "rules").mkdir(parents=True)
+    os.symlink(str(elsewhere), str(root / ".claude" / "rules" / "maicelium"))
+
+    assert regenerate_claude_rules(str(root)) == []
+    assert sorted(os.listdir(str(elsewhere))) == ["precious.md"]
+    assert "maicelium" in capsys.readouterr().err
+
+
+def test_claude_rules_refuse_a_file_in_place_of_the_folder(tmp_path, capsys):
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "a.mdc"), "a\n")
+    _write(_rules_dir(root), "not a folder\n")
+    assert regenerate_claude_rules(root) == []
+    assert open(_rules_dir(root), encoding="utf-8").read() == "not a folder\n"
+    assert "maicelium" in capsys.readouterr().err
 
 
 @requires_symlink
@@ -496,189 +683,6 @@ def test_no_inline_avoids_duplicate_layer_content(tmp_path):
     assert unique_marker not in content, (
         "Layer content must not be inlined when context_inline:false is set — "
         "this prevents duplication when a project is also covered by a mesh layer"
-    )
-
-
-# Domain Rules (_domains/ tier) — issue #28
-# ────────────────────────────────────────────────────────────────────────────
-
-
-def test_domain_rules_inlined(tmp_path):
-    """A _domains rule with no alwaysApply key is inlined under ## Domain Rules."""
-    root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "_domains", "software", "coding.mdc"),
-        "---\ndescription: Coding standards\n---\n\n# Coding Standards\nAlways write tests.\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "## Domain Rules" in content
-    assert "### software/coding" in content
-    assert "Always write tests." in content
-
-
-def test_domain_rule_opt_out_excluded(tmp_path):
-    """A _domains rule with alwaysApply: false in frontmatter is NOT inlined."""
-    root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "_domains", "software", "coding.mdc"),
-        "---\ndescription: Coding standards\nalwaysApply: false\n---\n\n# Coding Standards\nAlways write tests.\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "## Domain Rules" not in content
-    assert "### software/coding" not in content
-    assert "Always write tests." not in content
-
-
-def test_domain_rule_frontmatter_stripped(tmp_path):
-    """Frontmatter of a _domains rule does not appear in the output."""
-    root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "_domains", "software", "style.mdc"),
-        "---\ndescription: Style guide\nauthor: tester\n---\n\nStyle body content.\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "Style body content." in content
-    assert "description: Style guide" not in content
-    assert "author: tester" not in content
-    # The --- delimiters must also be absent under the domain section heading
-    domain_section = content[content.index("### software/style"):]
-    domain_section_body = domain_section.split("##", 1)[0]
-    assert "---" not in domain_section_body
-
-
-def test_domain_rule_body_false_still_inlined(tmp_path):
-    """A rule whose BODY prose says 'alwaysApply: false' is still inlined.
-
-    The opt-out helper must scan frontmatter only, not the body.
-    """
-    root = str(tmp_path)
-    body = (
-        "---\ndescription: Tricky rule\n---\n\n"
-        "This rule is always applied even if the body says:\n"
-        "alwaysApply: false\n"
-        "That line is in the body, not the frontmatter.\n"
-    )
-    _write(
-        os.path.join(root, "mesh", "rules", "_domains", "tricky", "trap.mdc"),
-        body,
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "## Domain Rules" in content
-    assert "### tricky/trap" in content
-    assert "That line is in the body, not the frontmatter." in content
-
-
-def test_flat_tier_still_unconditional(tmp_path):
-    """Flat mesh/rules/*.mdc with no alwaysApply key is unconditionally inlined.
-
-    Regression guard: the flat Workspace Rules tier must remain gating-free.
-    """
-    root = str(tmp_path)
-    _write(
-        os.path.join(root, "mesh", "rules", "x.mdc"),
-        "# Flat rule\nFlat body here.\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "## Workspace Rules" in content
-    assert "### x" in content
-    assert "Flat body here." in content
-
-
-def test_no_domain_section_when_empty(tmp_path):
-    """When there are no _domains rules, no ## Domain Rules heading is emitted."""
-    root = str(tmp_path)
-    # Only a flat workspace rule exists — no _domains dir
-    _write(
-        os.path.join(root, "mesh", "rules", "flat.mdc"),
-        "flat content\n",
-    )
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-    assert "## Domain Rules" not in content
-
-
-# ────────────────────────────────────────────────────────────────────────────
-# Symlinked _domains rules (production path regression tests)
-# ────────────────────────────────────────────────────────────────────────────
-
-
-@requires_symlink
-def test_regenerate_claude_context_symlinked_domain_rule_inlined(tmp_path):
-    """mesh/rules/_domains/<domain>/<rule>.mdc as a SYMLINK is followed and inlined.
-
-    This is the production path: sync_symlinks materialises domain rules into
-    mesh/rules/_domains/ as symlinks pointing to files elsewhere on disk.
-    The fix must follow the symlink and inline the body.
-    """
-    root = str(tmp_path)
-
-    # Source rule lives in a fake "layer" dir — NOT inside mesh/rules/
-    source_dir = tmp_path / "fake_layer_source" / "rules"
-    source_dir.mkdir(parents=True)
-    unique_marker = "SYMLINK_DOMAIN_RULE_BODY_X9Z3W"
-    source_file = source_dir / "mydomainrule.mdc"
-    _write(
-        str(source_file),
-        "---\nalwaysApply: true\n---\n\n# Domain rule via symlink\n"
-        f"Body marker: {unique_marker}\n",
-    )
-
-    # Materialise it as a symlink inside mesh/rules/_domains/mydomain/
-    domains_dir = tmp_path / "mesh" / "rules" / "_domains" / "mydomain"
-    domains_dir.mkdir(parents=True)
-    symlink_path = domains_dir / "mydomainrule.mdc"
-    os.symlink(str(source_file), str(symlink_path))
-
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-
-    assert "## Domain Rules" in content, "Domain Rules section must appear"
-    assert "### mydomain/mydomainrule" in content, "Heading must name <domain>/<rule>"
-    assert unique_marker in content, (
-        "Body of the symlinked rule must be inlined — "
-        "inlining must follow the symlink (production path)"
-    )
-    # Frontmatter must be stripped even through a symlink
-    assert "alwaysApply: true" not in content
-
-
-@requires_symlink
-def test_regenerate_claude_context_symlinked_domain_rule_opt_out(tmp_path):
-    """A symlinked _domains rule with alwaysApply: false is excluded (opt-out through symlink).
-
-    Ensures that opt-out detection works correctly when the rule file is
-    accessed via a symlink, matching the production materialization path.
-    """
-    root = str(tmp_path)
-
-    # Source rule with explicit opt-out frontmatter
-    source_dir = tmp_path / "fake_layer_optout" / "rules"
-    source_dir.mkdir(parents=True)
-    absent_marker = "SYMLINK_OPTOUT_RULE_BODY_Q7Y5V"
-    source_file = source_dir / "optrule.mdc"
-    _write(
-        str(source_file),
-        "---\nalwaysApply: false\n---\n\n# Opt-out rule\n"
-        f"This must not appear: {absent_marker}\n",
-    )
-
-    # Materialise as a symlink inside mesh/rules/_domains/optdomain/
-    domains_dir = tmp_path / "mesh" / "rules" / "_domains" / "optdomain"
-    domains_dir.mkdir(parents=True)
-    symlink_path = domains_dir / "optrule.mdc"
-    os.symlink(str(source_file), str(symlink_path))
-
-    regenerate_claude_context(root)
-    content = open(os.path.join(root, ".claude", "projects-context.md"), encoding="utf-8").read()
-
-    assert absent_marker not in content, (
-        "Body of a symlinked rule with alwaysApply: false must NOT be inlined — "
-        "opt-out must work through a symlink too"
     )
 
 
