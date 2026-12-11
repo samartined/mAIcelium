@@ -148,7 +148,7 @@ These apply inside any root, at any depth, on both identities.
 | `.sops.yaml` | ask | decides who can decrypt the secrets |
 | `*.pem`, `*.key`, `*.p12`, `*.pfx`, `kubeconfig`, `*.kubeconfig` | ask | key or credential material; overwriting it is destructive |
 | `bin/hooks/**/*.py`, `bin/py.sh`, `bin/py.cmd` (workspace only) | ask | the guards themselves; a mounted repo's own `bin/hooks/` is ordinary code |
-| `WORKSPACE.md`, `mAIcelium.code-workspace`, `.claude/projects-context.md`, `.claude/skills/`, `.cursor/`, `.agents/`, `.antigravity/` | deny | workspace root only; auto-generated |
+| `WORKSPACE.md`, `mAIcelium.code-workspace`, `.claude/projects-context.md`, `.claude/skills/`, `.claude/rules/maicelium/`, `.cursor/`, `.agents/`, `.antigravity/` | deny | workspace root only; auto-generated |
 
 **Matching is case-insensitive on every platform**, Linux included. On macOS and
 Windows, `.ENV` and `.Git/` are the same file as their lowercase forms. On

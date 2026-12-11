@@ -24,6 +24,7 @@ from typing import List
 from _lib.context import (
     regenerate_claude_context,
     regenerate_claude_local_settings,
+    regenerate_claude_rules,
     regenerate_workspace_file,
 )
 from _lib.conventions import load_conventions
@@ -169,6 +170,12 @@ def _plan_layer_materialization(root, layers, fix_drift):
     """Materialize external mesh layers under mesh/{layers,skills,rules}/.
 
     Equivalent of sync_symlinks.sh:71-203.
+
+    When two layers ship the same reflected name, the layer registered first
+    in `mesh_layers:` wins and the collision is reported (#73). Each
+    destination is claimed by the first layer that ships it, whatever the
+    outcome for that layer (no-op, link or drift), because every layer is
+    planned against the same pre-execution disk state.
     """
     actions = []
 
@@ -182,6 +189,21 @@ def _plan_layer_materialization(root, layers, fix_drift):
     for d in (mesh_layers_dir, mesh_skills_common, mesh_skills_domain,
               mesh_skills_client, mesh_rules_client, mesh_rules_domain):
         actions.append(Action(kind="mkdir", dst=d))
+
+    claimed = {}  # normcase(dst) -> name of the layer that owns it
+
+    def _claim_link_actions(layer_name, src_abs, dst_abs, *args, **kwargs):
+        """_safe_link_actions for the first layer to ship dst_abs; a warning for the rest."""
+        key = os.path.normcase(dst_abs)
+        owner = claimed.setdefault(key, layer_name)
+        if owner == layer_name:
+            return _safe_link_actions(src_abs, dst_abs, *args, **kwargs)
+        rel = os.path.relpath(dst_abs, root).replace(os.sep, "/")
+        note = (f"Layer collision: {rel} is provided by '{owner}' and "
+                f"'{layer_name}'; using '{owner}' (registered first)")
+        if os.path.dirname(dst_abs) == mesh_skills_domain:
+            note += "; a skill domain is linked as one folder, so none of its skills come from the other layer"
+        return [Action(kind="warn", dst=dst_abs, note=note)]
 
     for layer in layers:
         name = layer["name"]
@@ -233,8 +255,8 @@ def _plan_layer_materialization(root, layers, fix_drift):
                     for sk in sorted(os.listdir(entry_real)):
                         sk_real = os.path.join(entry_real, sk)
                         if os.path.isdir(sk_real):
-                            actions.extend(_safe_link_actions(
-                                os.path.join(entry_mesh, sk),
+                            actions.extend(_claim_link_actions(
+                                name, os.path.join(entry_mesh, sk),
                                 os.path.join(mesh_skills_common, sk),
                                 fix_drift, root, target_is_directory=True,
                                 src_real=sk_real,
@@ -243,8 +265,8 @@ def _plan_layer_materialization(root, layers, fix_drift):
                     for sk in sorted(os.listdir(entry_real)):
                         sk_real = os.path.join(entry_real, sk)
                         if os.path.isdir(sk_real):
-                            actions.extend(_safe_link_actions(
-                                os.path.join(entry_mesh, sk),
+                            actions.extend(_claim_link_actions(
+                                name, os.path.join(entry_mesh, sk),
                                 os.path.join(mesh_skills_domain, sk),
                                 fix_drift, root, target_is_directory=True,
                                 src_real=sk_real,
@@ -252,8 +274,8 @@ def _plan_layer_materialization(root, layers, fix_drift):
                 else:
                     client_dir = os.path.join(mesh_skills_client, client)
                     actions.append(Action(kind="mkdir", dst=client_dir))
-                    actions.extend(_safe_link_actions(
-                        entry_mesh,
+                    actions.extend(_claim_link_actions(
+                        name, entry_mesh,
                         os.path.join(client_dir, entry),
                         fix_drift, root, target_is_directory=True,
                         src_real=entry_real,
@@ -275,8 +297,8 @@ def _plan_layer_materialization(root, layers, fix_drift):
                         actions.append(Action(kind="mkdir", dst=domain_dst))
                         for fn in sorted(os.listdir(domain_real)):
                             if fn.endswith(".mdc"):
-                                actions.extend(_safe_link_actions(
-                                    os.path.join(domain_mesh, fn),
+                                actions.extend(_claim_link_actions(
+                                    name, os.path.join(domain_mesh, fn),
                                     os.path.join(domain_dst, fn),
                                     fix_drift, root,
                                     src_real=os.path.join(domain_real, fn),
@@ -284,8 +306,8 @@ def _plan_layer_materialization(root, layers, fix_drift):
                 elif os.path.isfile(entry_real) and entry.endswith(".mdc"):
                     client_dir = os.path.join(mesh_rules_client, client)
                     actions.append(Action(kind="mkdir", dst=client_dir))
-                    actions.extend(_safe_link_actions(
-                        entry_mesh,
+                    actions.extend(_claim_link_actions(
+                        name, entry_mesh,
                         os.path.join(client_dir, entry),
                         fix_drift, root,
                         src_real=entry_real,
@@ -1014,6 +1036,9 @@ def main(argv=None, root=None):
     # 7. Post-actions (file generators, not part of the action plan)
     _generate_mcp_configs(root)
     regenerate_claude_context(root)
+    rule_changes = regenerate_claude_rules(root)
+    if rule_changes:
+        print(f"  .claude/rules/maicelium/ updated ({len(rule_changes)} change(s))")
     _ensure_claude_md_context_reference(root)
     regenerate_workspace_file(root)
     regenerate_claude_local_settings(root)

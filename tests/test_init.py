@@ -317,7 +317,12 @@ def test_init_sync_stays_in_the_given_root(tmp_path, monkeypatch):
 
 @requires_symlink
 def test_init_hook_emits_short_message_not_file_dump(tmp_path):
-    """After init, the SessionStart command must instruct to Read the file, not cat it."""
+    """The SessionStart command syncs quietly and prints one short line per branch.
+
+    Workspace and domain rules load natively from .claude/rules/maicelium/ (#79),
+    so the success line only says where they are, for a session that started
+    without project memory, and the failure line points at their sources.
+    """
     rc = init.main(root=str(tmp_path))
     assert rc == 0
 
@@ -325,19 +330,22 @@ def test_init_hook_emits_short_message_not_file_dump(tmp_path):
     data = json.loads(settings_file.read_text(encoding="utf-8"))
     cmd = data["hooks"]["SessionStart"][0]["hooks"][0]["command"]
 
-    # Must reference the read instruction and the sync script
-    assert "Read .claude/projects-context.md" in cmd, (
-        "SessionStart command must instruct the assistant to Read the context file"
+    assert "sync_symlinks.py" in cmd, "SessionStart command must invoke sync_symlinks.py"
+    assert "sync_symlinks.py > /dev/null && echo " in cmd, (
+        "sync output must be silenced so the hook prints only the short line"
     )
-    assert "sync_symlinks.py" in cmd, (
-        "SessionStart command must invoke sync_symlinks.py"
-    )
-    # Must NOT dump the file via cat
+    head, sep, failure = cmd.partition(" || echo ")
+    assert sep, "the failure branch must stay in the shell command"
+    success = head.split(" && echo ", 1)[1]
+
+    assert ".claude/rules/maicelium/" in success
+    assert ".claude/projects-context.md" in success
+    assert "mesh/rules/*.mdc" in failure
+    assert "mesh/rules/_domains/" in failure
+
+    # Must NOT dump any file via cat (KI-001 truncation)
     assert "cat " not in cmd, (
         "SessionStart command must not cat the context file (causes truncation)"
-    )
-    assert "cat .claude/projects-context.md" not in cmd, (
-        "SessionStart command must not cat .claude/projects-context.md directly"
     )
 
 

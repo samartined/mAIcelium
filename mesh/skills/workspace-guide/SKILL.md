@@ -92,7 +92,7 @@ runbooks that any mAIcelium-style workspace could adopt by mounting the
 same layer.
 
 Examples of native: `workspace-guide`, `workspace-conventions`,
-`maicelium-identity`, `commit-conventions`, `ai-files-language`.
+`maicelium-identity`, `commit-conventions`, `documentation-language`.
 
 Examples of shared (in layer `core`): `terraform-workflow`, `gcp-iam`,
 `incident-response`, `structured-code-review`, `refactoring`, `root-cause-debugging`,
@@ -130,8 +130,34 @@ bin/py.sh bin/add_mesh_layer.py <name> <path> [--client <name>] [--repo <url>]
 bin/py.sh bin/remove_mesh_layer.py <name>
 ```
 
-The full convention (including the authoring decision tree) lives in
-`mesh/rules/workspace-conventions.mdc` under "Layer routing convention".
+`add_mesh_layer.py` updates `WORKSPACE.md` and runs the sync.
+`remove_mesh_layer.py` removes the symlinks owned by that layer and the
+`WORKSPACE.md` entry; the layer repo on disk is left untouched.
+
+### Choosing where new content lives (decision tree for authors)
+
+When creating a new rule or skill, decide the destination in this order:
+
+1. **Does it describe the workspace itself** (architecture, hooks, slash
+   commands, conventions, framework identity)?
+   - Yes → mAIcelium-native. Place under `mesh/rules/<name>.mdc` or
+     `mesh/skills/<name>/SKILL.md`. Commit in the mAIcelium repo.
+2. **Is it knowledge that any mAIcelium-style workspace could reuse**
+   (universal engineering practice, technology playbook, IDE-specific tooling
+   that is not framework-internal)?
+   - Yes, universal → `mesh/layers/<layer>/skills/_common/<name>/SKILL.md`.
+   - Yes, tied to a tech stack or tool family → `mesh/layers/<layer>/skills/_domains/<domain>/<name>/SKILL.md`
+     or `mesh/layers/<layer>/rules/_domains/<domain>/<name>.mdc`.
+3. **Is it specific to a client/engagement** (their conventions, their tools,
+   their tickets, their runbooks)?
+   - Yes → flat under that client's layer:
+     `mesh/layers/<client-layer>/skills/<name>/SKILL.md` or
+     `mesh/layers/<client-layer>/rules/<name>.mdc`. The reflection lands under
+     `_clients/<client>/…` automatically.
+
+Always edit at the canonical source path and commit in the repo that owns it
+(mAIcelium for native, the layer repo for shared/client). Never edit the
+reflected paths under `mesh/{skills,rules}/{_common,_domains,_clients}/…`.
 
 A layer can also work outside mAIcelium, in any Claude Code session, as a **kit**:
 
@@ -189,9 +215,10 @@ mesh/                          ← Single source of truth
 .cursor/rules/       → symlinks to mesh/rules/*.md + _domains/*/*.md (prefixed domain--)
 .cursor/skills-cursor/ → symlinks to mesh/skills/_common/*/ and _domains/*/
 .claude/skills/      → symlinks to flattened mesh/skills/ (Claude Code's native skill dir)
+.claude/rules/maicelium/ → copies of mesh/rules/*.mdc + always-on _domains/ rules (loaded natively by Claude Code)
 .agents/skills/      → symlink to flattened mesh/skills/
 .agents/workflows/   → symlink to mesh/commands/
-.claude/             → reads CLAUDE.md as entry point, projects-context.md for project rules
+.claude/             → reads CLAUDE.md as entry point, projects-context.md for each project's rules
 ```
 
 `.claude/skills/` is workspace-local by design. Never hand-link a skill into
@@ -199,6 +226,55 @@ mesh/                          ← Single source of truth
 in every unrelated project on the machine, and the link would have to be
 absolute — breaking the relative-symlink invariant every other reflection keeps.
 Run `bin/py.sh bin/sync_symlinks.py` instead; it manages all three dotfolders.
+
+## Layer drift
+
+When `bin/sync_symlinks.py` finds a reflection that is a real file/directory
+instead of a symlink (typically leftover content from before the layer model),
+it prints a drift report at the end of the run and takes no destructive
+action. Two outcomes:
+
+- **identical drift** — reflection matches the layer byte-for-byte. Re-run
+  `bin/py.sh bin/sync_symlinks.py --fix-drift` to replace it with a symlink.
+- **divergent drift** — reflection and layer differ. Resolve manually: port
+  the delta into the layer path, commit in the layer repo, remove the stale
+  reflection, then re-run the sync.
+
+Never overwrite divergent drift blindly — it usually means a prior agent edited
+the reflection instead of the layer.
+
+## MCP configuration
+
+MCP server definitions live in `mesh/mcp/<name>.json`. Each file is IDE-agnostic:
+
+```json
+{
+  "name": "server-name",
+  "description": "What this MCP does",
+  "projects": ["project-name"],
+  "config": {
+    "type": "http",
+    "url": "https://mcp.example.com/v1/mcp"
+  }
+}
+```
+
+`sync_symlinks.py` generates `.mcp.json` (Claude Code), `.cursor/mcp.json`
+(Cursor) and `.agents/mcp.json` (Antigravity) from these definitions. All three
+are auto-generated and gitignored. Each IDE authenticates its own OAuth session
+independently — credentials are never stored in `mesh/`.
+
+## Auto-generated files (do not edit)
+
+- `WORKSPACE.md` — updated by `bin/add_project.py` / `bin/remove_project.py` and the layer and MCP commands
+- `.claude/projects-context.md` — regenerated by `bin/_lib/` (inlines each active project's rules)
+- `.claude/rules/maicelium/*` — copies of the workspace rules and the always-on domain rules, written by
+  `bin/sync_symlinks.py` for Claude Code to load natively; edit `mesh/rules/` or the owning layer instead
+- `.claude/skills/*`, `.cursor/rules/*`, `.cursor/skills-cursor/*`, `.agents/rules/*`,
+  `.agents/skills/*`, `.agents/workflows/*` — symlinks created by `bin/init.py` / `bin/sync_symlinks.py`
+- `.mcp.json`, `.cursor/mcp.json`, `.agents/mcp.json` — generated by `bin/sync_symlinks.py` from `mesh/mcp/`
+- `mesh/{skills,rules}/{_common,_domains,_clients}/*` — layer reflections materialized by
+  `bin/sync_symlinks.py`; the source of truth lives in `mesh/layers/<layer>/`
 
 ## What NOT to do
 

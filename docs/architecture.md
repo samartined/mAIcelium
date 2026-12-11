@@ -80,7 +80,7 @@ Each IDE has a different mechanism for discovering rules and skills. mAIcelium a
 Cursor scans `.cursor/rules/` for rule files and `.cursor/skills-cursor/` for skill directories. mAIcelium creates **individual symlinks** for each rule and skill:
 
 ```
-.cursor/rules/global.mdc            → ../../mesh/rules/global.mdc
+.cursor/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
 .cursor/rules/coding-standards.mdc   → ../../mesh/rules/_domains/software/coding-standards.mdc
 .cursor/skills-cursor/structured-code-review → ../../mesh/skills/_common/structured-code-review
 .cursor/skills-cursor/planning       → ../../mesh/skills/_common/planning
@@ -108,20 +108,22 @@ Claude Code consumes the mesh through two complementary channels.
 
 This is what makes a mesh skill *discoverable by description* in Claude Code — the agent gets the skill listed without having to browse `mesh/` by hand. The reflection is deliberately **workspace-local**: never `~/.claude/skills/`, which is the global personal scope and would leak workspace skills into every unrelated project on the machine, with absolute links that break the "all symlinks are relative" invariant.
 
-**Rules — inlined into a generated context file.** Claude Code reads `CLAUDE.md` at the workspace root, which tells it:
+**Rules — generated as native Claude Code rules.** Every sync copies the always tier into `.claude/rules/maicelium/`: each `mesh/rules/*.mdc` as `<rule>.md`, and each `mesh/rules/_domains/<d>/<r>.mdc` whose frontmatter does not say `alwaysApply: false` as `domain--<d>--<r>.md`, with the frontmatter dropped. Claude Code loads unscoped `.claude/rules/*.md` at launch and reloads them after compaction, so these rules no longer depend on the agent reading a file. They are real copies, not symlinks: a link resolving outside the workspace (a layer) is an external import that needs approval. The folder is gitignored and owned by the generator (`regenerate_claude_rules` in `bin/_lib/context.py`): files are rewritten only when their content changes, anything else in the folder is removed, and nothing outside it is touched. Client rules are not copied; they stay in the project's on-demand section.
+
+**Project rules — inlined into a generated context file.** Claude Code reads `CLAUDE.md` at the workspace root, which tells it:
 
 1. Where the rules are: `./mesh/rules/`
 2. Where the skills are: `./mesh/skills/` (canonical source; `.claude/skills/` is its reflection)
 3. Where to find project-specific context: `.claude/projects-context.md`
 
-The `projects-context.md` file is **auto-generated** by the scripts. It inlines every active project's rules in full, and lists its skills as an index rather than inlining their bodies — the skills are already loadable on demand through `.claude/skills/`, so inlining them too is the duplication that caused KI-001. A skill whose `SKILL.md` lacks the frontmatter Claude Code needs (`name` + `description`) cannot register natively, so those keep being inlined in full instead of silently disappearing.
+The `projects-context.md` file is **auto-generated** by the scripts and read per project, on demand. It inlines every active project's rules in full, and lists its skills as an index rather than inlining their bodies — the skills are already loadable on demand through `.claude/skills/`, so inlining them too is the duplication that caused KI-001. A skill whose `SKILL.md` lacks the frontmatter Claude Code needs (`name` + `description`) cannot register natively, so those keep being inlined in full instead of silently disappearing.
 
 ### Antigravity
 
 Antigravity uses `.agents/` with per-file symlinks for rules, flattened skills, workflows mapped from commands, and project data:
 
 ```
-.agents/rules/global.mdc          → ../../mesh/rules/global.mdc
+.agents/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
 .agents/skills/planning            → ../../mesh/skills/_common/planning
 .agents/skills/devops--terraform   → ../../../mesh/skills/_domains/devops/terraform-workflow
 .agents/workflows/add_project.md   → ../../mesh/commands/add_project.md
@@ -198,7 +200,7 @@ It performs a full cleanup and recreation cycle:
 4. Re-imports rules and skills from all currently plugged-in projects (project skills land in `.cursor/skills-cursor/` and `.claude/skills/`)
 5. Maps commands to `.agents/workflows/` and project data to `.agents/projects/`
 6. Mounts `mesh/mcp/` as a symlink to the directory registered under `mcp_source:` in `WORKSPACE.md` (or unmounts it when no source is registered), then generates MCP configs from `mesh/mcp/*.json` for all three IDEs
-7. Regenerates `.claude/projects-context.md`
+7. Regenerates `.claude/projects-context.md` and the always-tier rule copies in `.claude/rules/maicelium/`
 8. Regenerates `mAIcelium.code-workspace`
 9. Removes legacy `.antigravity/` if present
 
@@ -226,14 +228,13 @@ graph TD
     Mesh["mesh/"] --> RulesDir["rules/"]
     Mesh --> SkillsDir["skills/"]
 
-    RulesDir --> Global["global.mdc — Agent identity and workflow"]
     RulesDir --> Coding["coding-standards.mdc — Code quality"]
     RulesDir --> Commits["commit-conventions.mdc — Conventional Commits"]
     RulesDir --> Security["security-checklist.mdc — Pre-commit security"]
     RulesDir --> Architecture["architecture-principles.mdc — Design guidelines"]
     RulesDir --> WsConventions["workspace-conventions.mdc — Source of truth and naming"]
-    RulesDir --> AiLang["ai-files-language.mdc — AI config files in English"]
-    RulesDir --> Identity["maicelium-identity.mdc — Framework identity"]
+    RulesDir --> DocLang["documentation-language.mdc — AI config and technical docs in English"]
+    RulesDir --> Identity["maicelium-identity.mdc — Framework identity, safety and language"]
 
     SkillsDir --> CommonDir["_common/ — Universal"]
     SkillsDir --> ClientsDir["_clients/ — Per-client"]
@@ -315,6 +316,8 @@ mesh-<name>/
 
 The only "magic" tokens are `_common` and `_domains`. Anything that does not match those falls back to the client bucket. There is no metadata inside the layer to declare a different intent — classification is purely structural.
 
+When two layers ship the same reflected path (the same `_common` skill, skill domain, domain rule, or client entry under a shared `client`), the layer listed first in `mesh_layers:` wins and every sync prints a `Layer collision` warning naming both layers. A skill domain (`skills/_domains/<sk>/`) is linked as one folder, so the losing layer contributes none of that domain's skills. To change the winner, reorder `mesh_layers:` or rename the entry in one layer.
+
 A single layer can mix all three buckets: `core` does (it carries `_common` and `_domains` only), `acme` does (it carries only flat client content). A future layer could mix `_common`, `_domains`, and flat client folders simultaneously.
 
 ### WORKSPACE.md
@@ -389,8 +392,8 @@ What stays in `mesh/` regardless:
 
 | Content | Why |
 |---------|-----|
-| `global.mdc`, `maicelium-identity.mdc`, `workspace-conventions.mdc` | Framework identity and workspace mechanics |
-| `ai-files-language.mdc`, `commit-conventions.mdc` | Universal engineering conventions |
+| `maicelium-identity.mdc`, `workspace-conventions.mdc` | Framework identity and workspace mechanics |
+| `documentation-language.mdc`, `commit-conventions.mdc`, `claims-and-evidence.mdc` | Universal engineering conventions |
 | `skills/workspace-guide` | Framework-specific onboarding |
 
 ### Separation of concerns
@@ -445,7 +448,8 @@ Several files and directories in the workspace are generated by scripts and shou
 |-----------------|-------------|---------|
 | `WORKSPACE.md` | `add_project.py`, `remove_project.py`, `add_mesh_layer.py`, `remove_mesh_layer.py`, `add_mcp_source.py`, `remove_mcp_source.py` | Lists active projects, registered layers, and the current MCP source |
 | `mesh/mcp` | `sync_symlinks.py` (driven by `mcp_source:` in WORKSPACE.md) | Symlink to the external MCP definitions directory |
-| `.claude/projects-context.md` | `_lib.py` → `_regenerate_claude_context()` | Inlines rules and skills of active projects for Claude Code |
+| `.claude/projects-context.md` | `_lib/context.py` → `regenerate_claude_context()` | Inlines rules and skills of active projects for Claude Code |
+| `.claude/rules/maicelium/*.md` | `_lib/context.py` → `regenerate_claude_rules()` | Workspace and always-on domain rules, loaded natively by Claude Code |
 | `.cursor/rules/`, `.cursor/skills-cursor/` | `sync_symlinks.py` | Per-file symlinks from `mesh/` for Cursor |
 | `.agents/` | `sync_symlinks.py` | Rules, skills, workflows, project data, and MCP for Antigravity |
 | `.mcp.json`, `.cursor/mcp.json`, `.agents/mcp.json` | `sync_symlinks.py` | MCP server configs generated from `mesh/mcp/*.json` |

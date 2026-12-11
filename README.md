@@ -95,7 +95,7 @@ mAIcelium/
 | IDE | Role | How it connects |
 |-----|------|----------------|
 | **Cursor** | Code implementation | Symlinks in `.cursor/rules/` and `.cursor/skills-cursor/` |
-| **Claude Code** | Planning, architecture, analysis | Symlinks in `.claude/skills/` (native skill discovery) + `CLAUDE.md` and `.claude/projects-context.md` for rules |
+| **Claude Code** | Planning, architecture, analysis | Symlinks in `.claude/skills/` (native skill discovery) + generated `.claude/rules/maicelium/` for rules, `.claude/projects-context.md` for project rules |
 | **Antigravity** | Refactoring, review, scoped tasks | Symlinks in `.agents/` (rules, skills, workflows, MCP) |
 
 ## Documentation
