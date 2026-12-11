@@ -76,6 +76,19 @@ mai separate-git         # move .git outside the workspace
 mai init                 # scaffold a fresh workspace
 ```
 
+Kits (a layer that also works in any Claude Code session, see "Kits" in `docs/reference.md`):
+
+```
+mai kit create <folder>                                 # an empty kit
+mai kit share <folder> --owner <who> --from <repo> [--only <name>] [--except <name>]
+                                                        # your skills and rules, for someone else
+mai kit update <folder>                                 # bring a kit's engine up to date
+mai kit import plan <source>                            # convert another tool's skills and rules,
+mai kit import apply <map> <folder>                     #   then build the kit from the reviewed map
+```
+
+A bare `<folder>` name goes to `kits/`, which git ignores.
+
 Slash commands (IDE / fuzzy-matching variants):
 - `/add_project <name>`         → fuzzy-matches registry, runs `bin/add_project.py`
 - `/remove_project <name>`      → fuzzy-matches linked projects, runs `bin/remove_project.py`

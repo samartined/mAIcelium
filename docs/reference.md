@@ -60,6 +60,7 @@ verbatim to the target script — `mai sync --check-only`, `mai sync --help`, an
 | `set-flag` | `set-project-flag`, `set_project_flag` | `bin/set_project_flag.py` | Set a project flag |
 | `list` | `ls`, `list-projects`, `list_projects` | `mesh/commands/scripts/list_projects.py` | List all linked projects |
 | `health` | `project-health`, `project_health` | `mesh/commands/scripts/project_health.py` | Run health checks across all linked projects |
+| `kit` | — | `bin/kit.py` | Create, share, update or import a kit of skills and rules |
 
 **Note on `add` / `remove`:** these target the deterministic `bin/` writers, not the
 `mesh/commands/scripts/` fuzzy-matching variants used by IDE slash commands.
@@ -95,6 +96,95 @@ messages if you need to distinguish the cases.
 is broken. Broken-symlink details are always printed in the report text regardless of exit code.
 
 ---
+
+### Kits: `kit`
+
+A **kit** is a repo of skills and rules that works in every Claude Code session on a
+machine, with or without mAIcelium, and that a workspace can mount as a layer
+(`skills/_common`, `skills/_domains/<domain>`, `rules/_domains/<domain>`). What makes it
+work everywhere is the engine in its `claude/` folder, which comes from the layer kit in
+`bin/_lib/layer_kit/`.
+
+```bash
+mai kit create <folder> [--name <name>] [--owner "<name>"]
+mai kit share <folder> --owner "<name>" --from <your-repo> [--only <name>]... [--except <name>]...
+mai kit update <folder> [--force]
+mai kit import plan <source> [--out <map.json>]
+mai kit import apply <map.json> <folder> [--name <name>] [--owner "<name>"]
+```
+
+| Action | What it does |
+|--------|--------------|
+| `create` | An empty kit: the layout above, the engine, a `README.md` and an `AGENTS.md` |
+| `share` | A kit with your skills and rules, in the same layout, for someone else |
+| `update` | Brings a kit's engine up to this mAIcelium |
+| `import plan` / `import apply` | Converts another tool's skills and rules into a kit, through a map you review |
+
+Example: give someone your devops skills and rules, except one personal rule.
+
+```bash
+mai kit share devops-for-alex --owner "Alex" --from mesh/layers/core --only devops --except personal-notes
+```
+
+**Options shared by every action**
+
+| Option | Meaning | Default |
+|--------|---------|---------|
+| `<folder>` | Where the kit goes. A bare name means `<workspace>/kits/<name>`; a path is read from the directory `mai` was called from and, inside the workspace, must be under `kits/` | — |
+| `--owner` | The person the kit belongs to. It names the `README.md`, `AGENTS.md`, `claude/hard-rules.md` and the plugin's author | git's `user.name`; **required by `share`**, since a shared kit is for someone else |
+| `--name` | The kit's plugin name (lowercase letters, digits, dashes): its link under `~/.claude/skills`, its state folder and the prefix of its messages | the folder name |
+| `--allow <word>` | A word the trace check may let through (`share`, `import apply`) | none |
+
+**Where kits go.** `/kits/` is in `.gitignore`, so a kit made with a bare name never ends
+up in the workspace's own repo; a path inside the workspace but outside `kits/` is
+refused. The import map follows the same rule (`layer-map.json` lands in `kits/`).
+
+**After the kit is made.** It is a git repo with no commit. Its owner pushes it (for
+example to a private GitHub repo) and, on each machine, clones it and runs
+`python3 <kit>/claude/doctor.py --fix` once. From then on every Claude Code session sees
+its skills and runs its hooks, and the kit keeps itself up to date from its remote. In a
+mAIcelium workspace, `mai add-layer` mounts it as well; each skill still loads once.
+
+**A kit's own settings**
+
+| File | What it holds |
+|------|---------------|
+| `claude/global.json` | `exclude`: skills never linked into every session. `state_dir`: the state folder's name, when it must differ from `--name`. `private_words`: words `share` refuses to copy out of this kit (clients, employers, organizations) |
+| `claude/hard-rules.md` | Rules for every session of its owner; `doctor.py --fix` imports it from `~/.claude/CLAUDE.md`. It starts empty |
+| `claude/hooks/registry.json` | Each hook: its script, its test, the skills it serves, the rules it reads, the hooks it needs, and whether it is the engine's or the kit's |
+| `claude/engine.json` | The engine files and their hashes, written by the kit; `update` uses it |
+
+**`share` in detail**
+
+- It copies skills and rules from `--from` in the same layout, only files git tracks.
+  Without `--only` it copies everything; each `--only` names `_common`, a domain (its
+  skills and its rules), a skill or a rule, and each `--except` leaves one out the same way.
+- Skills bring, from the source's `claude/hooks/registry.json`, the hooks that serve them,
+  the hooks those need, the skills they serve and the rules they read.
+- **The trace check** refuses the copy, and leaves nothing behind, when the content
+  copied from the source carries the builder's git name or email, their home path, the
+  source repo's name or remote owner (its folder name only when it has no remote), its
+  plugin name or author, a word under `private_words`, or the name of a skill or rule of
+  the source that was not copied. It reports each file and line. Only `--allow` lets a
+  word through; the files the kit writes for the new owner are not checked.
+
+**`update` in detail.** It replaces only the engine files recorded in
+`claude/engine.json` and the engine's own hooks, and never the kit's skills, rules, hooks
+or settings. It stops when an engine file was edited in the kit (or the record is
+missing) unless `--force` is given, and refuses to leave a wired hook the registry does
+not declare.
+
+**`import` in detail.** `plan` reads the source, never changes it, and writes a map of
+what each file is and where it goes. It recognises skill folders (`SKILL.md`), Cursor
+rules (`.mdc`), Claude Code commands, Windsurf rules, Cline rules, Copilot instructions
+and single instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`),
+which it splits by `## ` section, proposing to skip the sections that read as project
+context. Everything else is listed as unknown and skipped. Edit any target, action or
+domain in the map, then `apply` builds the kit from it, never from a guess, and runs the
+same trace check as `share`.
+
+**Platforms.** The engine needs Linux or macOS (`fcntl`, symlinks); the `mai kit`
+command itself runs anywhere.
 
 ## Scripts
 
@@ -232,15 +322,15 @@ Skills are consumed from `mesh/skills/` organized by category. Depending on the 
 
 | Skill | Directory | Purpose |
 |-------|-----------|---------|
-| **Code Review** | `_common/code-review/` | Analyze architecture, error handling, security, readability. Classify findings as blocker / suggestion / nit. |
+| **Structured Code Review** | `_common/structured-code-review/` | Hunt real defects from several angles, verify each candidate, sweep for what the first pass missed, rank findings as important / pre-existing / nit. |
 | **Planning** | `_common/planning/` | Decompose features into atomic tasks, estimate complexity (S/M/L), identify dependencies and risks. |
 | **Workspace Guide** | `_common/workspace-guide/` | Auto-orientation for agents: always write to `mesh/`, naming conventions, command output format, symlink architecture. |
 | **Git Workflow** | `_common/git-workflow/` | Git operations, branching strategy, PR workflow. |
 | **Testing** | `_common/testing/` | Test strategy, coverage, edge cases. |
 | **Documentation** | `_common/documentation/` | Writing and maintaining docs. |
-| **Debug** | `_common/debug/` | Systematic debugging: reproduce, isolate, hypothesize, fix, verify. |
+| **Root-Cause Debugging** | `_common/root-cause-debugging/` | Root cause before any fix, the reproduction as a failing test, and a hard stop after two failed attempts. |
 | **Refactoring** | `_common/refactoring/` | Safe refactoring workflows: identify scope, plan changes, validate behavior preservation. |
-| **Security Review** | `_common/security-review/` | Security-focused code review: secrets, auth, injection, dependencies. |
+| **Secure Code Review** | `_common/secure-code-review/` | Security review of a change (default) or a whole service (audit mode): only high-confidence vulnerabilities with an exploit scenario and a fix. |
 | **Cursor Workspace Migration** | `_domains/cursor/cursor-workspace-migration/` | Migrate Cursor chat history and workspace data between machines. |
 
 ### Tech stack skills (`_domains/`)
@@ -264,7 +354,7 @@ Reusable prompt templates live in `mesh/prompts/`. They use `{{PLACEHOLDER}}` sy
 | Template | File | Use case |
 |----------|------|----------|
 | **Debug an issue** | `debug-issue.md` | Systematic debugging: reproduce flow, identify components, rank hypotheses, propose fix |
-| **Review a PR** | `review-pr.md` | Code review using the code-review skill, classify findings, provide examples |
+| **Review a PR** | `review-pr.md` | Code review using the structured-code-review skill, classify findings, provide examples |
 | **Plan a feature** | `plan-feature.md` | Feature breakdown, dependency ordering, effort estimation, risk identification |
 
 ---
