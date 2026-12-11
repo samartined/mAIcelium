@@ -186,7 +186,7 @@ def test_guard_write_blocks_workspace_md(tmp_path):
 
 
 def test_guard_write_asks_for_settings_json(tmp_path):
-    """The agent's own settings are not silently writable: Edgar confirms."""
+    """The agent's own settings are not silently writable: the user confirms."""
     target = tmp_path / ".claude" / "settings.json"
     result = _run_hook(
         GUARD_WRITE,

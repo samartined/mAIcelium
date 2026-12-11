@@ -30,9 +30,8 @@ hand-linking one would leak a mAIcelium-scoped skill into every session on the
 machine.
 
 That is different from a skill whose **source of truth is a mesh layer that
-lives outside mAIcelium** (e.g. the personal `core` layer at
-`~/Dev/general/my-personal-layer`, or a client layer under
-`client-layers/`). Layer-owned skills that are meant to be
+lives outside mAIcelium** (e.g. a personal `core` layer or a client layer, each
+in its own repo). Layer-owned skills that are meant to be
 personal/global tools rather than workspace-scoped may be symlinked from
 `~/.claude/skills/<name>` straight to the layer's own skill folder — never to a
 mAIcelium reflection. mAIcelium then becomes one consumer among several, not the
