@@ -315,6 +315,8 @@ mesh-<name>/
 
 The only "magic" tokens are `_common` and `_domains`. Anything that does not match those falls back to the client bucket. There is no metadata inside the layer to declare a different intent — classification is purely structural.
 
+When two layers ship the same reflected path (the same `_common` skill, skill domain, domain rule, or client entry under a shared `client`), the layer listed first in `mesh_layers:` wins and every sync prints a `Layer collision` warning naming both layers. A skill domain (`skills/_domains/<sk>/`) is linked as one folder, so the losing layer contributes none of that domain's skills. To change the winner, reorder `mesh_layers:` or rename the entry in one layer.
+
 A single layer can mix all three buckets: `core` does (it carries `_common` and `_domains` only), `acme` does (it carries only flat client content). A future layer could mix `_common`, `_domains`, and flat client folders simultaneously.
 
 ### WORKSPACE.md
