@@ -489,6 +489,7 @@ def regenerate_claude_context(root):
 # ── Always tier as native Claude Code rules (#79) ───────────────────────────
 
 CLAUDE_RULES_SUBDIR = os.path.join(".claude", "rules", "maicelium")
+_TMP_PREFIX = ".tmp-"
 
 
 def _always_tier_rules(root):
@@ -532,7 +533,7 @@ def _always_tier_rules(root):
 
 def _write_text_atomic(path, text):
     """Write ``text`` as UTF-8 with LF newlines, replacing ``path`` atomically."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-", suffix=".md")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=_TMP_PREFIX, suffix=".part")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
@@ -573,21 +574,28 @@ def regenerate_claude_rules(root):
     wanted = _always_tier_rules(root)
     changes = []
     for name in sorted(os.listdir(target)):
-        if name in wanted:
+        # Another sync starting at the same time may own a temp file here.
+        if name in wanted or name.startswith(_TMP_PREFIX):
             continue
         path = os.path.join(target, name)
-        if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path)
-        else:
-            os.unlink(path)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+        except FileNotFoundError:
+            continue  # a concurrent sync removed it first
         changes.append(("remove", name))
 
     for name, text in wanted.items():
         path = os.path.join(target, name)
         if os.path.islink(path):
-            os.unlink(path)
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
         elif os.path.isdir(path):
-            shutil.rmtree(path)
+            shutil.rmtree(path, ignore_errors=True)
         else:
             try:
                 with open(path, "rb") as f:

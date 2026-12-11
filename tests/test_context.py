@@ -467,6 +467,35 @@ def test_claude_rules_no_rules_leaves_an_empty_folder(tmp_path):
     assert _generated(root) == {}
 
 
+def test_claude_rules_tolerate_a_file_removed_by_a_concurrent_sync(tmp_path, monkeypatch):
+    """Two sessions can start together and prune the same stale file: the one
+    that finds it already gone must carry on, not crash the sync."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "keep.mdc"), "keep\n")
+    os.makedirs(_rules_dir(root))
+    real_listdir = os.listdir
+
+    def listdir_with_a_vanished_entry(path):
+        names = real_listdir(path)
+        if os.path.normcase(str(path)) == os.path.normcase(_rules_dir(root)):
+            names = names + ["already-removed.md"]
+        return names
+
+    monkeypatch.setattr(os, "listdir", listdir_with_a_vanished_entry)
+    assert regenerate_claude_rules(root) == [("write", "keep.md")]
+
+
+def test_claude_rules_leave_another_syncs_temp_file_alone(tmp_path):
+    """A concurrent sync's in-flight temp file is not pruned, or its atomic
+    replace would fail."""
+    root = str(tmp_path)
+    _write(os.path.join(root, "mesh", "rules", "keep.mdc"), "keep\n")
+    in_flight = os.path.join(_rules_dir(root), ".tmp-abc123.part")
+    _write(in_flight, "partial\n")
+    assert regenerate_claude_rules(root) == [("write", "keep.md")]
+    assert os.path.exists(in_flight)
+
+
 @requires_symlink
 def test_claude_rules_refuse_a_symlinked_folder(tmp_path, capsys):
     """If the folder is a symlink, pruning it would delete files elsewhere."""
