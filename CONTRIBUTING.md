@@ -58,11 +58,30 @@ change, followed by an immediate release PR.
 
 ## Tests
 
-Work test-first: write the test, watch it fail for the expected reason, then
-make it pass. A bug fix lands together with the test that reproduces it, and a
-feature PR lists its acceptance criteria, each covered by a test. The full
-procedure is in `mesh/rules/maicelium-identity.mdc` ("Changing mAIcelium
-itself (test-first)").
+Changes to mAIcelium's own code (`bin/`, `maicelium_cli.py`,
+`mesh/commands/scripts/`) are test-first. Docs, rules and skills are exempt. A
+bug fix lands together with the test that reproduces it, and a feature PR lists
+its acceptance criteria, each covered by a test.
+
+1. **Scope before code.** List the behaviors the change must have, one line
+   each. A bug fix has one item: its reproduction. A feature lists the
+   acceptance criteria from its issue or brief; ask when they are missing.
+2. **Red.** Turn one item into a test in `tests/`. Run it and confirm it fails
+   for the expected reason: an assertion about the behavior, not an import
+   error or a typo. A test that already passes, or fails for another reason,
+   proves nothing; fix the test first.
+3. **Green.** Make the smallest change that passes it. Never edit, weaken or
+   skip a test to get there.
+4. **Refactor** with the suite green, then take the next item.
+5. **Done** means the full suite is green and the report (the PR's
+   Verification section) shows both the red run and the green run.
+
+Code written before its test is deleted, not set aside: write the test, watch
+it fail, then write the code again from the test.
+
+**Stop instead of looping.** If the same failure survives two fix attempts,
+stop editing. Reproduce it again, find the root cause, and report what you
+know before a third attempt.
 
 ```bash
 python -m pytest -q -m "not install"
@@ -71,3 +90,16 @@ python -m pytest -q -m "not install"
 The CI matrix runs on ubuntu and windows with Python 3.11 and 3.12, and fails on
 any skipped test. Tests that need symlinks use `@requires_symlink`; never skip a
 test by platform.
+
+## Adding a `bin/` command script
+
+Register a new command script in the `VERBS` dict in `maicelium_cli.py` so it is
+reachable via `mai <verb>`. Each entry needs:
+
+- a canonical verb name (kebab-case, e.g. `my-command`);
+- `rel_path` pointing at the script relative to the repo root (e.g. `bin/my_command.py`);
+- an `aliases` list (may be empty);
+- a one-line `summary` describing what the command does.
+
+Then update the verb table in `docs/reference.md`, so the CLI is not shipped
+undocumented. `mai --help` is generated from the registry.

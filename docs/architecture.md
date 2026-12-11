@@ -80,7 +80,7 @@ Each IDE has a different mechanism for discovering rules and skills. mAIcelium a
 Cursor scans `.cursor/rules/` for rule files and `.cursor/skills-cursor/` for skill directories. mAIcelium creates **individual symlinks** for each rule and skill:
 
 ```
-.cursor/rules/global.mdc            → ../../mesh/rules/global.mdc
+.cursor/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
 .cursor/rules/coding-standards.mdc   → ../../mesh/rules/_domains/software/coding-standards.mdc
 .cursor/skills-cursor/structured-code-review → ../../mesh/skills/_common/structured-code-review
 .cursor/skills-cursor/planning       → ../../mesh/skills/_common/planning
@@ -121,7 +121,7 @@ The `projects-context.md` file is **auto-generated** by the scripts. It inlines 
 Antigravity uses `.agents/` with per-file symlinks for rules, flattened skills, workflows mapped from commands, and project data:
 
 ```
-.agents/rules/global.mdc          → ../../mesh/rules/global.mdc
+.agents/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
 .agents/skills/planning            → ../../mesh/skills/_common/planning
 .agents/skills/devops--terraform   → ../../../mesh/skills/_domains/devops/terraform-workflow
 .agents/workflows/add_project.md   → ../../mesh/commands/add_project.md
@@ -226,14 +226,13 @@ graph TD
     Mesh["mesh/"] --> RulesDir["rules/"]
     Mesh --> SkillsDir["skills/"]
 
-    RulesDir --> Global["global.mdc — Agent identity and workflow"]
     RulesDir --> Coding["coding-standards.mdc — Code quality"]
     RulesDir --> Commits["commit-conventions.mdc — Conventional Commits"]
     RulesDir --> Security["security-checklist.mdc — Pre-commit security"]
     RulesDir --> Architecture["architecture-principles.mdc — Design guidelines"]
     RulesDir --> WsConventions["workspace-conventions.mdc — Source of truth and naming"]
-    RulesDir --> AiLang["ai-files-language.mdc — AI config files in English"]
-    RulesDir --> Identity["maicelium-identity.mdc — Framework identity"]
+    RulesDir --> DocLang["documentation-language.mdc — AI config and technical docs in English"]
+    RulesDir --> Identity["maicelium-identity.mdc — Framework identity, safety and language"]
 
     SkillsDir --> CommonDir["_common/ — Universal"]
     SkillsDir --> ClientsDir["_clients/ — Per-client"]
@@ -389,8 +388,8 @@ What stays in `mesh/` regardless:
 
 | Content | Why |
 |---------|-----|
-| `global.mdc`, `maicelium-identity.mdc`, `workspace-conventions.mdc` | Framework identity and workspace mechanics |
-| `ai-files-language.mdc`, `commit-conventions.mdc` | Universal engineering conventions |
+| `maicelium-identity.mdc`, `workspace-conventions.mdc` | Framework identity and workspace mechanics |
+| `documentation-language.mdc`, `commit-conventions.mdc`, `claims-and-evidence.mdc` | Universal engineering conventions |
 | `skills/workspace-guide` | Framework-specific onboarding |
 
 ### Separation of concerns

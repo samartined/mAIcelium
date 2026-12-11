@@ -1,5 +1,5 @@
 ---
-description: What mAIcelium is — framework identity, architecture, scripts, commands, and safety hooks for all agents
+description: What mAIcelium is, how agents work in it, what they must never do, and the language rule
 alwaysApply: true
 ---
 
@@ -18,43 +18,17 @@ A central repository acts as the **control plane**:
 - IDE-specific dotfolders (`.cursor/`, `.claude/`, `.agents/`) are auto-generated
   mirrors of `mesh/` — they are never edited directly.
 
-```
-mAIcelium/
-├── mesh/              ← Single source of truth for all AI config
-│   ├── rules/         ← Rules injected into every agent context
-│   ├── skills/        ← Operational playbooks agents can follow
-│   ├── commands/      ← Slash commands + Python scripts
-│   ├── prompts/       ← Reusable prompt templates
-│   └── mcp/           ← MCP server definitions (IDE-agnostic)
-├── projects/          ← Symlinks to real project repos on disk
-├── repos/
-│   └── _registry.yaml ← Index of all available repos (check before /add_project)
-├── bin/               ← Workspace management scripts
-│   ├── init.py           ← One-time workspace setup
-│   ├── add_project.py    ← Link a new project repo
-│   ├── remove_project.py ← Unlink a project repo
-│   ├── sync_symlinks.py  ← Regenerate all dotfolder mirrors + MCP configs
-│   ├── separate_git.py   ← Move .git out of workspace root (separated git mode)
-│   ├── py.sh             ← Cross-platform Python shim (Unix)
-│   ├── py.cmd            ← Cross-platform Python shim (Windows)
-│   ├── _lib/             ← Shared Python library package for all scripts
-│   └── hooks/
-│       ├── _policy.py      ← Shared write policy (write roots + name rules)
-│       ├── guard_bash.py   ← PreToolUse: dangerous commands + redirection targets
-│       └── guard_write.py  ← PreToolUse: write-scope boundary (roots + names)
-├── WORKSPACE.md       ← Auto-generated: active projects + their inlined rules
-└── CLAUDE.md          ← Claude Code entry point
-```
+Claude Code plans and analyses, Cursor implements, Antigravity refactors and
+reviews; each reads the same rules and skills from `mesh/`. Layout, scripts and
+commands: `docs/architecture.md` and `docs/reference.md` (or `mai --help`).
 
-## The three-IDE model
+## Before any task
 
-| IDE          | Role                               | Primary strength          |
-|--------------|------------------------------------|---------------------------|
-| Claude Code  | Planning, architecture, analysis   | Long-context reasoning    |
-| Cursor       | Code implementation                | Inline edits, Agent mode  |
-| Antigravity  | Refactoring, review, scoped tasks  | Focused transformations   |
-
-Each IDE runs independently but reads the same rules and skills from `mesh/`.
+1. Read `WORKSPACE.md` to know which projects are active. Never act on a project
+   it does not list.
+2. Confirm with the user which project to affect if there is any ambiguity, and
+   work only inside `projects/<project-name>/`.
+3. Check `repos/_registry.yaml` before `/add_project`: it lists the available repos.
 
 ## How rules and skills reach agents
 
@@ -71,140 +45,41 @@ Each IDE runs independently but reads the same rules and skills from `mesh/`.
    their bodies are not inlined, because `.claude/skills/` already makes them
    loadable on demand.
 
-## Available slash commands
+## Changing mAIcelium itself
 
-These commands are defined in `mesh/commands/` and available in all IDEs:
-
-| Command | Script | Purpose |
-|---------|--------|---------|
-| `/add_project <name>` | `scripts/add_project.py` | Fuzzy-match registry, link project repo |
-| `/remove_project <name>` | `scripts/remove_project.py` | Unlink a project repo |
-| `/list_projects` | `scripts/list_projects.py` | Show all linked projects |
-| `/workspace_status` | `scripts/list_projects.py` | Full workspace state overview |
-| `/project_health` | `scripts/project_health.py` | Diagnostic health check across projects |
-| `/git_backup [msg]` | bash (bin/) | Stage, commit, push workspace changes |
-
-Always check `repos/_registry.yaml` before running `/add_project` — it lists all
-available repos with their paths and tech stacks.
-
-## Safety hooks (PreToolUse)
-
-Two hooks run automatically before every tool call in Claude Code:
-
-**`guard_bash.py`** is a **best-effort speed-bump** (defense-in-depth, not a security barrier).
-It blocks common literal destructive shell commands including:
-- `rm -rf` targeting system roots (`/`, `/etc`, `/home`, `/usr`, `/var`, `/bin`, `/lib`,
-  `/lib64`, `/boot`, `/root`, `/sys`, `/proc`, `/dev`, `/opt`, `/srv`, `/sbin`),
-  exact subpaths of `/home/<user>`, bare relative/parent/wildcard operands (`.`, `..`,
-  `*`, `./*`), and home shortcuts (`~`, `~/`, `$HOME`)
-- Destructive SQL (`DROP TABLE`, `TRUNCATE`)
-- Force-push to `main`/`master`
-- Low-level disk ops (`mkfs`, `dd`)
-- `chmod 777`
-
-Safe cleanup targets (`node_modules`, `./build`, `/tmp/...`, etc.) are explicitly allowed.
-
-Heredoc bodies and quoted phrases are data, not commands: they are skipped
-before matching. Every redirection (`>`, `>>`, `tee`) target is checked with the
-same write policy as `Write`: heredoc/`echo`/`printf` content to a protected
-name is denied, program output to one asks, and anything outside the write roots
-is denied. `ln` into `projects/` or `mesh/` and write verbs (`sed -i`, `cp`, `mv`,
-`rm`, …) on the guard files are denied.
-
-**Honesty contract:** `guard_bash.py` reads the command text only and is
-inherently bypassable (variable indirection, command substitution, a script that
-writes files itself). It is not a security boundary. It **fails closed**: if it
-cannot parse its input or crashes, it denies.
-
-**`guard_write.py`** (Write, Edit, MultiEdit, NotebookEdit) allows a write only
-when the **resolved** path is under a write root:
-- the workspace, and every repo mounted under `projects/`, `mesh/layers/`, `mesh/mcp`
-  (never `$HOME`, a disk root, a hidden home folder or a folder containing the workspace);
-- `~/.claude/plans/`, this project's auto-memory, the session scratchpad
-  (`scratchpad_dir`), and plain temp dirs (not `/tmp/claude-*/` harness state).
-
-Inside the roots, on the path and on its symlink target, case-insensitively:
-- **deny:** `.env*` (templates like `.env.example` are fine), any `.git` component,
-  lockfiles; in the workspace, `WORKSPACE.md`, `mAIcelium.code-workspace`,
-  `.claude/projects-context.md`, `.claude/skills/`, `.cursor/`, `.agents/`, `.antigravity/`
-- **ask (the user confirms):** `.claude/settings*.json` of any project, `.sops.yaml`,
-  key material (`*.pem`, `*.key`, `*.p12`, `*.pfx`, kubeconfig), and the guard files
-  `bin/hooks/**/*.py`, `bin/py.sh`, `bin/py.cmd`
-
-If a tool call is blocked, the reason says what to do instead: mount the repo
-with `mai add <name> <path>`, write to the scratchpad, use the package manager,
-or run `mai sync`. In `claude -p` or `dontAsk` mode an ask behaves as a deny.
-Full model: `docs/security-model.md`.
-
-## Changing mAIcelium itself (branch flow)
-
-When the work is on the mAIcelium repo itself (not on a linked project), follow
+When the work is on the mAIcelium repo itself, not on a linked project, follow
 `CONTRIBUTING.md`:
-- branch from `dev` as `<type>/<slug>` and open the PR against `dev`; stacked
-  work goes through an integration branch that also targets `dev`;
-- `main` only receives the release PR `dev` → `main`. The `Branch flow` CI
-  check fails any other PR into `main`;
-- PRs into `dev` use `Refs #n`, and the release PR carries the `Closes #n`
-  lines;
-- after a release, fast-forward `dev` to `main`.
-
-## Changing mAIcelium itself (test-first)
-
-Changes to mAIcelium's own code (`bin/`, `maicelium_cli.py`,
-`mesh/commands/scripts/`) are test-first. Docs, rules and skills are exempt.
-
-1. **Scope before code.** List the behaviors the change must have, one line
-   each. A bug fix has one item: its reproduction. A feature lists the
-   acceptance criteria from its issue or brief; ask when they are missing.
-2. **Red.** Turn one item into a test in `tests/`. Run it and confirm it fails
-   for the expected reason: an assertion about the behavior, not an import
-   error or a typo. A test that already passes, or fails for another reason,
-   proves nothing; fix the test first.
-3. **Green.** Make the smallest change that passes it. Never edit, weaken or
-   skip a test to get there.
-4. **Refactor** with the suite green, then take the next item.
-5. **Done** means the full suite is green
-   (`python -m pytest -q -m "not install"`) and the report shows both the red
-   run and the green run.
-
-Code written before its test is deleted, not set aside: write the test, watch
-it fail, then write the code again from the test.
-
-**Stop instead of looping.** If the same failure survives two fix attempts,
-stop editing. Reproduce it again, find the root cause, and report what you
-know before a third attempt.
-
-## Separated git mode
-
-`bin/separate_git.py` moves `.git` out of the workspace root into a sibling directory
-(`mAIcelium-git-backup/`). This prevents Cursor from treating the workspace root as a
-git repo and showing all project files as uncommitted changes.
-
-When separated git mode is active, all git commands on the workspace must use:
-```bash
-git --git-dir=../mAIcelium-git-backup/.git --work-tree=. <command>
-```
-The `/git_backup` command handles this automatically. Never run bare `git` commands
-in the workspace root if `.git` is absent.
-
-## Project lifecycle
-
-```
-# Link a new repo
-bin/py.sh bin/add_project.py <name>        → creates symlink in projects/, updates WORKSPACE.md
-
-# Remove a linked repo
-bin/py.sh bin/remove_project.py <name>     → removes symlink, updates WORKSPACE.md
-
-# Rebuild all mirrors after any mesh/ change
-bin/py.sh bin/sync_symlinks.py             → regenerates .cursor/, .claude/, .agents/, .mcp.json
-```
+- branch from `dev` as `<type>/<slug>` and open the PR against `dev` with
+  `Refs #n`; only the release PR `dev` → `main` targets `main`;
+- changes to `bin/`, `maicelium_cli.py` and `mesh/commands/scripts/` are
+  test-first: a failing test for the expected reason, then the smallest change
+  that passes it, then the full suite green. Never edit, weaken or skip a test to
+  get there, and stop after two failed fix attempts on the same failure;
+- a new `bin/` command script is registered in `VERBS` in `maicelium_cli.py` and
+  in the verb table of `docs/reference.md`.
 
 ## What agents must never do
 
 - Edit anything in `.cursor/`, `.claude/`, or `.agents/` — they are auto-generated.
 - Run `rm -rf` on symlink targets inside `projects/` — that destroys the real repo.
+  Remove only the symlink itself.
 - Create AI resources (rules, skills, commands) outside of `mesh/`.
 - Act on projects not listed in `WORKSPACE.md`.
-- Run bare `git` commands in the workspace root when separated git mode is active.
+- Run bare `git` commands in the workspace root when separated git mode is active
+  (`.git` absent): use `/git_backup` or `git --git-dir=… --work-tree=.`.
 - Modify `WORKSPACE.md` or `.claude/projects-context.md` by hand — use `bin/` scripts.
+- Write `.env*` files (templates such as `.env.example` are fine), anything inside
+  a `.git` directory, or lockfiles (use the package manager).
+- Change `.claude/settings*.json`, `.sops.yaml`, key material, or the guards
+  (`bin/hooks/**/*.py`, `bin/py.sh`, `bin/py.cmd`) without the user's confirmation.
+
+In Claude Code the `guard_bash.py` and `guard_write.py` PreToolUse hooks enforce
+most of this and say what to do instead when they block. They are a best-effort
+speed-bump, not a security boundary, and other IDEs run no guards. Full model:
+`docs/security-model.md`.
+
+## Language
+
+Always respond in Spanish unless the user explicitly switches to another language.
+This applies to conversation output only — code, variable names, comments, and
+technical artifacts remain in English.

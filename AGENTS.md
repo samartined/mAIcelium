@@ -1,9 +1,9 @@
 # Agent Configuration — mAIcelium
 
 ## Global rules for all agents
-- Always read `./mesh/rules/global.mdc` before any action.
+- Always read `./mesh/rules/maicelium-identity.mdc` before any action.
 - Never modify files in `.cursor/`, `.claude/`, `.agents/` (auto-generated).
-- New AI resources go in `mesh/` — see `mesh/skills/_common/workspace-guide/SKILL.md`.
+- New AI resources go in `mesh/` — see `mesh/skills/workspace-guide/SKILL.md`.
 - Only work inside the indicated project in `projects/`.
 - Never run `rm -rf` on symlink targets in `projects/`.
 
