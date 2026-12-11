@@ -36,6 +36,8 @@
 .mcp.json
 # Claude Code native skill reflections (.claude/ itself IS tracked)
 /.claude/skills/
+# Always-tier rules copied by sync for Claude Code (.claude/rules/ stays free for tracked rules)
+/.claude/rules/maicelium/
 
 # Dynamic workspace state
 WORKSPACE.md

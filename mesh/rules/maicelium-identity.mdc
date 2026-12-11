@@ -63,11 +63,14 @@ Each IDE runs independently but reads the same rules and skills from `mesh/`.
    `.claude/skills/`, which is Claude Code's native skill directory. All three
    IDEs therefore see the same flat skill namespace.
 2. Rules with `alwaysApply: true` are injected automatically into every agent context.
+   For Claude Code, every sync copies the workspace rules and the domain rules
+   that do not opt out (`alwaysApply: false`) into `.claude/rules/maicelium/`,
+   which Claude Code loads at launch and reloads after compaction.
 3. Skills are on-demand playbooks — the agent loads the relevant `SKILL.md` when the
    task calls for it. A skill needs `name` + `description` frontmatter to be
    registered; without it, it will not be discoverable in Claude Code.
 4. `.claude/projects-context.md` is a pre-inlined version of all active project rules,
-   generated for Claude Code. Project and layer skills appear there as an index only —
+   generated for Claude Code and read per project, on demand. Project and layer skills appear there as an index only —
    their bodies are not inlined, because `.claude/skills/` already makes them
    loadable on demand.
 

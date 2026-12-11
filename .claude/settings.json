@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PROJECT_DIR:-.}\"/bin/py.sh \"${CLAUDE_PROJECT_DIR:-.}\"/bin/sync_symlinks.py > /dev/null && echo \"Context synced. Read .claude/projects-context.md for workspace and project rules.\" || echo \"sync_symlinks.py failed - context may be stale. Read .claude/projects-context.md.\"",
+            "command": "\"${CLAUDE_PROJECT_DIR:-.}\"/bin/py.sh \"${CLAUDE_PROJECT_DIR:-.}\"/bin/sync_symlinks.py > /dev/null && echo \"Context synced. Workspace rules normally load from .claude/rules/maicelium/; if they are not in your context, read them there. For a project, read its row in .claude/projects-context.md.\" || echo \"sync_symlinks.py failed - .claude/rules/maicelium/ may be stale or missing; read mesh/rules/*.mdc and mesh/rules/_domains/ directly.\"",
             "timeout": 10
           }
         ]

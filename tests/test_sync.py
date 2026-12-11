@@ -508,3 +508,41 @@ def test_sync_claude_skills_never_touches_home(tmp_path, monkeypatch):
     assert not (fake_home / ".claude" / "skills").exists(), (
         "sync must not create ~/.claude/skills/ — the reflection is workspace-local"
     )
+
+
+# ── Always tier as native Claude Code rules (#79) ───────────────────────────
+
+
+@requires_symlink
+def test_sync_generates_claude_rules(tmp_path, monkeypatch):
+    ws = _bootstrap_workspace(tmp_path)
+    _write(str(ws / "mesh" / "rules" / "global.mdc"), "---\nalwaysApply: true\n---\nglobal content\n")
+    _patch_root(monkeypatch, ws)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = sync_symlinks.main([])
+
+    assert rc == 0, buf.getvalue()
+    generated = ws / ".claude" / "rules" / "maicelium" / "global.md"
+    assert generated.read_text(encoding="utf-8") == "global content\n"
+
+
+@pytest.mark.parametrize("flag", ["--check-only", "--dry-run"])
+def test_sync_preview_modes_write_no_claude_rules(tmp_path, monkeypatch, flag):
+    ws = _bootstrap_workspace(tmp_path)
+    _write(str(ws / "mesh" / "rules" / "global.mdc"), "global content\n")
+    _patch_root(monkeypatch, ws)
+
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        rc = sync_symlinks.main([flag])
+
+    assert rc == 0
+    assert not (ws / ".claude" / "rules").exists()
+
+
+def test_gitignore_excludes_generated_claude_rules():
+    """The generated copies are never committed; .claude/ itself stays tracked."""
+    with open(os.path.join(_REPO_ROOT, ".gitignore"), encoding="utf-8") as f:
+        lines = [ln.strip() for ln in f]
+    assert "/.claude/rules/maicelium/" in lines
