@@ -283,11 +283,11 @@ Rules are consumed from `mesh/rules/`. Depending on the workspace setup, some ru
 
 | Rule | File | Purpose |
 |------|------|---------|
-| **Global** | `global.mdc` | Agent identity, mandatory workflow (read WORKSPACE.md first), IDE responsibilities, commit types, safety rules, language policy |
-| **mAIcelium Identity** | `maicelium-identity.mdc` | Framework identity, architecture overview, scripts, commands, and safety hooks reference |
-| **AI Files Language** | `ai-files-language.mdc` | All AI configuration files (rules, skills, references) must be written in English |
+| **mAIcelium Identity** | `maicelium-identity.mdc` | Framework identity, the mandatory workflow (read WORKSPACE.md first), how rules and skills reach agents, how to change mAIcelium itself, what agents must never do, language policy |
+| **Documentation Language** | `documentation-language.mdc` | AI configuration files and technical documentation are written in English; a project rule wins for its user-facing content |
+| **Claims and Evidence** | `claims-and-evidence.mdc` | Look facts up instead of reasoning them, label claims verified or inferred, hold blockers to a higher bar |
 | **Commit Conventions** | `commit-conventions.mdc` | Conventional Commits format: `<type>(<scope>): <description>`. Types: feat, fix, docs, refactor, test, chore |
-| **Workspace Conventions** | `workspace-conventions.mdc` | `mesh/` as source of truth, naming conventions (kebab-case), command output format, file placement reference |
+| **Workspace Conventions** | `workspace-conventions.mdc` | Edit the canonical source (mAIcelium or the owning layer), never a reflection; naming; command output format. Details in `mesh/skills/workspace-guide/SKILL.md` |
 | **Coding Standards** | `_domains/software/coding-standards.mdc` | Strict TypeScript, composition over inheritance, pure functions, max 20 lines, descriptive names, DRY, early returns |
 | **Security Checklist** | `_domains/software/security-checklist.mdc` | Pre-commit checks (no credentials), auth best practices, input/output validation, infrastructure, Docker security |
 | **Architecture Principles** | `_domains/software/architecture-principles.mdc` | Clean Architecture, SRP, domain-organized structure, RESTful APIs, versioned migrations, stateless design |

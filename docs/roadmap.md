@@ -62,8 +62,6 @@ covered by fixtures and stays dependency-free.
 - **Test ergonomics** — adopt `pytest.mark.parametrize`, move the repeated
   `_bootstrap_workspace` helpers into shared `conftest.py` fixtures, add golden-file
   snapshots for `sync` output. [idea]
-- **`maicelium-identity.mdc` bin/ tree is illustrative** — it lists representative
-  scripts, not all of them. Either complete it or label it explicitly as illustrative. [idea]
 - **Windows quickstart in docs** — `docs/getting-started.md` Prerequisites still
   lists "Bash" and the flow is Linux-only. Add a Windows-native section (Developer
   Mode requirement, `bin\py.cmd`, `python` vs `python3`). [planned]

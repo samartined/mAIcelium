@@ -209,7 +209,7 @@ Now all three IDEs can see the project and its specific rules.
 
 ## Step 6: Work inside the project
 
-Once a project is plugged in, all agent work happens inside `projects/<project-name>/`. The agents know this from the rules in `mesh/rules/global.mdc`.
+Once a project is plugged in, all agent work happens inside `projects/<project-name>/`. The agents know this from the rules in `mesh/rules/maicelium-identity.mdc`.
 
 **Example workflow in Cursor:**
 
