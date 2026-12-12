@@ -50,6 +50,14 @@ def _stub_dir(tmp_path, **stubs):
     return d
 
 
+def _ok_script(tmp_path):
+    # A script, not `-c "print('ok')"`: Git Bash parses its Windows command line
+    # with sh-like quoting and would drop the single quotes.
+    script = tmp_path / "ok.py"
+    script.write_text("print('ok')\n", encoding="utf-8")
+    return str(script).replace("\\", "/")
+
+
 def _run_py_sh(stub_dir, *args):
     env = os.environ.copy()
     env["PATH"] = str(stub_dir)
@@ -65,14 +73,14 @@ def _run_py_sh(stub_dir, *args):
 
 def test_py_sh_skips_a_python3_that_does_not_start(tmp_path):
     stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=WORKING)
-    result = _run_py_sh(stubs, "-c", "print('ok')")
+    result = _run_py_sh(stubs, _ok_script(tmp_path))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
 
 
 def test_py_sh_falls_back_to_the_py_launcher(tmp_path):
     stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=STORE_STUB, py=PY_LAUNCHER)
-    result = _run_py_sh(stubs, "-c", "print('ok')")
+    result = _run_py_sh(stubs, _ok_script(tmp_path))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
 

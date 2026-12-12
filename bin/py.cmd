@@ -5,22 +5,16 @@ REM Runs the first interpreter that actually starts: python3, python, then the
 REM `py` launcher with -3. Existing is not enough: Windows "App execution
 REM aliases" put python3.exe and python.exe stubs on PATH that only point to the
 REM Microsoft Store and exit non-zero (#85).
-REM `exit /b` without a number keeps the interpreter's exit code; %ERRORLEVEL%
-REM inside a ( ) block would be expanded before the interpreter runs.
-python3 -c "" >nul 2>&1
-if not errorlevel 1 (
-  python3 %*
-  exit /b
+REM The interpreter runs on a top-level line, so the %ERRORLEVEL% on the next
+REM line is read after it exits; inside a ( ) block cmd would expand it first.
+setlocal
+set "PYCMD="
+python3 -c "" >nul 2>&1 && set "PYCMD=python3"
+if not defined PYCMD python -c "" >nul 2>&1 && set "PYCMD=python"
+if not defined PYCMD py -3 -c "" >nul 2>&1 && set "PYCMD=py -3"
+if not defined PYCMD (
+  echo py.cmd: no working python interpreter in PATH, tried python3, python, py -3 1>&2
+  exit /b 127
 )
-python -c "" >nul 2>&1
-if not errorlevel 1 (
-  python %*
-  exit /b
-)
-py -3 -c "" >nul 2>&1
-if not errorlevel 1 (
-  py -3 %*
-  exit /b
-)
-echo py.cmd: no working python interpreter in PATH (tried python3, python, py -3) 1>&2
-exit /b 127
+%PYCMD% %*
+exit /b %ERRORLEVEL%
