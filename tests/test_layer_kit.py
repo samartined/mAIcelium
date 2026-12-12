@@ -7,6 +7,7 @@ test suites before anyone relies on it.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -105,3 +106,45 @@ if ENGINE_RUNS_HERE:
         )
         assert completed.returncode == 0, completed.stdout + completed.stderr
 
+
+
+GIT_IDENTITY = dict(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+
+def test_the_hook_launcher_keeps_lf_endings_in_a_clone_that_converts_them(tmp_path):
+    """Git for Windows converts text files to CRLF on checkout by default (#89); sh
+    cannot run a script with CRLF line endings."""
+    destination = tmp_path / "acme-skills"
+    generator.create(str(destination), name="acme-skills", owner="Ada")
+    env = dict(os.environ, **GIT_IDENTITY)
+    for args in (["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", "-C", str(destination), *args], check=True, env=env, capture_output=True)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "-c", "core.autocrlf=true", str(destination), str(clone)],
+                   check=True, env=env, capture_output=True)
+    assert b"\r" not in (clone / "claude" / "hooks" / "py.sh").read_bytes()
+
+
+def test_the_generated_hook_command_skips_a_python3_that_does_not_start(tmp_path):
+    """The command a new repo's hooks.json gives Claude Code, run the way Claude Code runs
+    it (bash, Git Bash on Windows), with the Windows Store stub first on PATH (#89)."""
+    from test_py_launcher import STORE_STUB, WORKING, _stub_dir
+    from test_hooks import _hook_bash
+
+    destination = tmp_path / "acme-skills"
+    generator.create(str(destination), name="acme-skills", owner="Ada")
+    wiring = json.loads((destination / "claude" / "hooks" / "hooks.json").read_text())
+    command = wiring["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+    stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=WORKING)
+    home = tmp_path / "home"
+    home.mkdir()
+    # The stubs come first; sh's own folder follows so the command can start sh.
+    sh_dir = os.path.dirname(shutil.which("sh", path=os.path.dirname(_hook_bash()) + os.pathsep + os.environ["PATH"]))
+    env = dict(os.environ, PATH=str(stubs) + os.pathsep + sh_dir, HOME=str(home), USERPROFILE=str(home),
+               CLAUDE_PLUGIN_ROOT=str(destination / "claude").replace("\\", "/"),
+               SKILLS_REPO_NESTED="1")
+    completed = subprocess.run([_hook_bash(), "-c", command], input='{"hook_event_name": "SessionStart"}',
+                               capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path))
+    assert completed.returncode == 0, completed.stderr
+    assert "Microsoft Store" not in completed.stderr

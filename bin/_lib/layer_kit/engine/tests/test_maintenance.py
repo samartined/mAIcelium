@@ -10,6 +10,7 @@ the next session. When Claude Code changes version it re-runs the live checks, o
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,12 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import maintenance  # noqa: E402
+
+
+def _make_writable_and_retry(function, path, _):
+    """Git writes its objects read-only, and Windows refuses to delete read-only files."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def git(cwd, *args):
@@ -116,7 +123,7 @@ class LeavesItAlone(MaintenanceCase):
         self.assertEqual(self.head(self.clone), before)
 
     def test_unreachable_remote(self):
-        shutil.rmtree(self.remote)
+        shutil.rmtree(self.remote, onerror=_make_writable_and_retry)
         self.assertEqual(self.run_maintenance()["pull"], "offline")
 
 

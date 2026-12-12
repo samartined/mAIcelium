@@ -113,7 +113,7 @@ def _retire_links(manifest, desired, skills_dir, report):
         if name in desired:
             continue
         path = os.path.join(skills_dir, name)
-        if os.path.islink(path) and os.readlink(path) == target:
+        if os.path.islink(path) and read_link(path) == target:
             try:
                 os.remove(path)
             except OSError as error:
@@ -134,8 +134,8 @@ def _place_links(manifest, desired, skills_dir, report):
                 report["conflicts"].append(name)
                 manifest.pop(name, None)
                 continue
-            elif os.readlink(path) != folder:
-                if manifest.get(name) != os.readlink(path):
+            elif read_link(path) != folder:
+                if manifest.get(name) != read_link(path):
                     report["conflicts"].append(name)
                     manifest.pop(name, None)
                     continue
@@ -144,6 +144,22 @@ def _place_links(manifest, desired, skills_dir, report):
             manifest[name] = folder
         except OSError as error:
             report["errors"].append("%s: %s" % (name, error))
+
+
+def read_link(path):
+    """Where a link points, as the path it was created with.
+
+    On Windows os.readlink returns the target with the "\\\\?\\" prefix of an
+    extended-length path, so a plain comparison with the folder the link was made
+    for never matches.
+    """
+    target = os.readlink(path)
+    if os.name == "nt":
+        if target.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + target[len("\\\\?\\UNC\\"):]
+        if target.startswith("\\\\?\\"):
+            return target[len("\\\\?\\"):]
+    return target
 
 
 def _link(target, path):

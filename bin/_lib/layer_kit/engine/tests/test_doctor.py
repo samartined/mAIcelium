@@ -57,7 +57,9 @@ class DoctorCase(unittest.TestCase):
             json.dump(settings, handle)
 
     def legacy_group(self):
-        return {"matcher": "Read|Edit", "hooks": [{"type": "command", "command": self.hook_script}]}
+        # Quoted as a hook command must be: Claude Code runs hooks through bash (Git
+        # Bash on Windows), which would drop the backslashes of a bare Windows path.
+        return {"matcher": "Read|Edit", "hooks": [{"type": "command", "command": "'%s'" % self.hook_script}]}
 
     def other_group(self):
         return {"matcher": "Bash", "hooks": [{"type": "command", "command": "/usr/local/bin/other-hook"}]}

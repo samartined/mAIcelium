@@ -121,7 +121,7 @@ def uninstall(repo_root, home, state_dir):
         actions.append("removed the plugin link")
     for name, target in sorted(global_links.owned_links(state_dir).items()):
         path = os.path.join(skills_dir, name)
-        if os.path.islink(path) and os.readlink(path) == target:
+        if os.path.islink(path) and global_links.read_link(path) == target:
             os.remove(path)
             actions.append("removed the skill link %s" % name)
     if _remove_hard_rules_import(repo_root, home):
@@ -159,7 +159,7 @@ def _missing_links(repo_root, skills_dir, state_dir):
     desired = global_links.desired_links(repo_root, state_dir, global_links.load_exclusions(repo_root))
     return sorted(
         name for name, folder in desired.items()
-        if not (os.path.islink(os.path.join(skills_dir, name)) and os.readlink(os.path.join(skills_dir, name)) == folder)
+        if not (os.path.islink(os.path.join(skills_dir, name)) and global_links.read_link(os.path.join(skills_dir, name)) == folder)
     )
 
 
