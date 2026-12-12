@@ -123,13 +123,13 @@ class CommandLine(DispatcherCase):
         payload = json.dumps({"tool_name": "Bash", "cwd": self.project}).encode()
         completed = subprocess.run(
             [sys.executable, os.path.join(link, "hooks", "run.py"), "guard"],
-            input=payload, capture_output=True, env=dict(os.environ, HOME=os.path.join(self.root, "home")),
+            input=payload, capture_output=True, env=dict(os.environ, HOME=os.path.join(self.root, "home"), USERPROFILE=os.path.join(self.root, "home")),
         )
         self.assertEqual((completed.returncode, json.loads(completed.stdout)), (2, {"seen": "Bash"}))
 
     def test_a_known_name_runs_its_hook_and_an_unknown_one_does_nothing(self):
         shutil.copy(os.path.join(CLAUDE_DIR, "hooks", "run.py"), self.hooks_dir)
-        home = dict(os.environ, HOME=os.path.join(self.root, "home"))
+        home = dict(os.environ, HOME=os.path.join(self.root, "home"), USERPROFILE=os.path.join(self.root, "home"))
 
         def call(name):
             return subprocess.run(

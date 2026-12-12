@@ -10,6 +10,9 @@
   python3 claude/doctor.py --uninstall  remove the plugin link, this repo's skill links, the
                                         hard rules import and the engine's state
 
+On Windows run it with `python` or `py -3`: `python3` there is often the Microsoft Store
+stub. Links need symlinks, so Developer Mode must be on.
+
 --fix is also the one command that sets a new machine up. Every option only touches
 what belongs to this repo: anything else found on the way is reported, never changed.
 """

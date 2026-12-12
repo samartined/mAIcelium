@@ -17,10 +17,6 @@ import pytest
 
 from _lib.layer_kit import generator
 
-# The engine needs fcntl and symlinks, so the tests that run it exist only on Linux and
-# macOS. They are left undefined elsewhere rather than skipped: CI allows no skipped test.
-ENGINE_RUNS_HERE = True  # TEMP(#89): run the engine on Windows CI to inventory what breaks
-
 
 @pytest.fixture
 def repo(tmp_path):
@@ -113,16 +109,66 @@ def test_a_wired_hook_that_nothing_declares_stops_the_upgrade(repo, newer_kit):
     assert "guard" in str(refusal.value)
 
 
+NOTHING_CHANGED = {"updated": [], "added": [], "removed": [], "rewritten": [], "unrecognised": []}
+OLD_FORM = 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" %s'
+NEW_FORM = 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" %s'
+
+
+def commands(repo):
+    """Every hook command in the repo's hooks.json, in file order."""
+    wiring = json.loads(read(repo, "claude/hooks/hooks.json"))
+    return [hook["command"] for groups in wiring["hooks"].values() for group in groups for hook in group["hooks"]]
+
+
 def test_an_up_to_date_repo_changes_nothing(repo):
-    assert generator.upgrade(repo) == {"updated": [], "added": [], "removed": []}
+    # The fixture's own hook still uses the form before #89, so the first run rewrites it.
+    generator.upgrade(repo)
+    assert generator.upgrade(repo) == NOTHING_CHANGED
 
 
-if ENGINE_RUNS_HERE:
-    def test_the_upgraded_repo_keeps_its_invariants(repo, newer_kit):
-        generator.upgrade(repo)
-        completed = subprocess.run([sys.executable, os.path.join(repo, "claude/tests/test_repo_invariants.py")],
-                                   capture_output=True, text=True)
-        assert completed.returncode == 0, completed.stdout + completed.stderr
+def test_hook_commands_from_before_the_launcher_are_rewritten_to_it(repo):
+    """A layer made before #89 calls bare python3, the Windows Store stub on Windows."""
+    wiring = json.loads(read(repo, "claude/hooks/hooks.json"))
+    wiring["hooks"]["SessionStart"][0]["hooks"][0]["command"] = OLD_FORM % "session-start"
+    with open(os.path.join(repo, "claude/hooks/hooks.json"), "w") as handle:
+        json.dump(wiring, handle)
+    report = generator.upgrade(repo)
+    # The repo's own hook is rewritten; the engine's session-start is replaced by the
+    # kit's wiring, so it ends up in the new form without being a rewrite.
+    assert report["rewritten"] == ["guard"]
+    assert sorted(commands(repo)) == sorted([NEW_FORM % "guard", NEW_FORM % "session-start"])
+
+
+def test_a_python_command_of_another_shape_is_reported_and_left_alone(repo):
+    wiring = json.loads(read(repo, "claude/hooks/hooks.json"))
+    custom = "python3 ~/bin/custom-hook.py --strict"
+    wiring["hooks"]["PostToolUse"] = [{"matcher": "Bash", "hooks": [{"type": "command", "command": custom}]}]
+    with open(os.path.join(repo, "claude/hooks/hooks.json"), "w") as handle:
+        json.dump(wiring, handle)
+    report = generator.upgrade(repo)
+    assert report["unrecognised"] == [custom]
+    assert custom in commands(repo)
+
+
+def test_a_clone_with_crlf_line_endings_is_not_mistaken_for_local_edits(repo, tmp_path):
+    """Git for Windows checks text files out with CRLF by default."""
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    for args in (["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", "-C", repo, *args], check=True, env=env, capture_output=True)
+    clone = str(tmp_path / "clone")
+    subprocess.run(["git", "clone", "-q", "-c", "core.autocrlf=true", repo, clone], check=True, env=env,
+                   capture_output=True)
+    with open(os.path.join(clone, "claude", "doctor.py"), "rb") as handle:
+        assert b"\r\n" in handle.read()
+    generator.upgrade(clone)
+
+
+def test_the_upgraded_repo_keeps_its_invariants(repo, newer_kit):
+    generator.upgrade(repo)
+    completed = subprocess.run([sys.executable, os.path.join(repo, "claude/tests/test_repo_invariants.py")],
+                               capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_the_command_line_upgrades_and_reports(repo, tmp_path):

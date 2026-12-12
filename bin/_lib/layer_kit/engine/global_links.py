@@ -167,7 +167,15 @@ def _link(target, path):
     temporary = os.path.join(os.path.dirname(path), ".%s.%s" % (os.path.basename(path), secrets.token_hex(4)))
     os.symlink(target, temporary)
     try:
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            # Windows cannot rename over a directory link, so the swap there takes two
+            # steps: remove ours, then move the new one in.
+            if os.name != "nt" or not os.path.islink(path):
+                raise
+            os.remove(path)
+            os.replace(temporary, path)
     finally:
         if os.path.lexists(temporary):
             os.remove(temporary)

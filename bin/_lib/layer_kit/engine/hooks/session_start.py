@@ -146,8 +146,17 @@ def _spawn(command):
     if os.path.exists(command[-1]):
         subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, close_fds=True,
+            close_fds=True, **_detached(),
         )
+
+
+def _detached():
+    """Popen options that let the maintenance run outlive the hook: a session of its own
+    on POSIX; on Windows, where start_new_session does not exist, no console and a
+    process group of its own."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
 
 
 def _record_error(state_dir):

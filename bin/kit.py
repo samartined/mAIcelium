@@ -156,7 +156,9 @@ def _share(args):
 
 def _update(args):
     report = generator.upgrade(_kit_path(args.folder), force=args.force)
-    for key, label in (("updated", "Updated"), ("added", "Added"), ("removed", "Removed")):
+    for key, label in (("updated", "Updated"), ("added", "Added"), ("removed", "Removed"),
+                       ("rewritten", "Hooks now started through hooks/py.sh"),
+                       ("unrecognised", "Left as they are; they start a bare Python, so check them on Windows")):
         if report[key]:
             print("%s: %s" % (label, ", ".join(report[key])))
     print("The engine is up to date with this mAIcelium.")

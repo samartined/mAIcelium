@@ -153,8 +153,39 @@ def _write_json(path, data):
 
 
 def _sha256(path):
+    """Content hash that ignores CRLF vs LF: Git for Windows checks text files out with
+    CRLF by default, and that is not a local edit."""
     with open(path, "rb") as handle:
-        return hashlib.sha256(handle.read()).hexdigest()
+        return hashlib.sha256(handle.read().replace(b"\r\n", b"\n")).hexdigest()
+
+
+# Hook commands start Python through the engine's launcher, which skips an interpreter
+# that does not start, such as the Windows Store stub (#89). Layers made before that
+# call bare python3; the kit rewrites that exact form and reports any other.
+LAUNCHER_COMMAND = 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" %s'
+_BARE_PYTHON_COMMAND = re.compile(r'^python3 "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/run\.py" ([A-Za-z0-9_.-]+)$')
+_BARE_INTERPRETERS = ("python", "python3", "python.exe", "python3.exe", "py")
+
+
+def with_launcher(wiring):
+    """A hooks.json "hooks" map with the bare python3 form rewritten to the launcher.
+
+    Returns (new map, names of the hooks rewritten, other commands that start a bare
+    Python interpreter and were left as they were).
+    """
+    rewritten, unrecognised = set(), []
+    result = json.loads(json.dumps(wiring))
+    for groups in result.values():
+        for group in groups:
+            for hook in group.get("hooks", []):
+                command = (hook.get("command") or "").strip()
+                match = _BARE_PYTHON_COMMAND.match(command)
+                if match:
+                    hook["command"] = LAUNCHER_COMMAND % match.group(1)
+                    rewritten.add(match.group(1))
+                elif command.split(" ", 1)[0] in _BARE_INTERPRETERS:
+                    unrecognised.append(command)
+    return result, sorted(rewritten), unrecognised
 
 
 def select(source, only=(), exclude=()):
@@ -294,7 +325,8 @@ def _copy_selection(root, selection):
     _write_json(os.path.join(hooks_dir, "registry.json"), registry)
     wiring = _read_json(os.path.join(hooks_dir, "hooks.json"))
     source_wiring = _read_json(os.path.join(source, "claude", "hooks", "hooks.json")).get("hooks", {})
-    wiring["hooks"] = merge_wiring(wiring.get("hooks", {}), select_wiring(source_wiring, selection["hooks"]))
+    selected, _, _ = with_launcher(select_wiring(source_wiring, selection["hooks"]))
+    wiring["hooks"] = merge_wiring(wiring.get("hooks", {}), selected)
     _write_json(os.path.join(hooks_dir, "hooks.json"), wiring)
 
 
@@ -374,7 +406,9 @@ def _read_json(path):
 def upgrade(repo, force=False):
     """Bring repo's engine files and engine hooks up to this kit; leave the rest as it is.
 
-    Returns {"updated", "added", "removed"}: engine file paths relative to claude/.
+    Returns {"updated", "added", "removed"}: engine file paths relative to claude/;
+    "rewritten": the repo's hooks whose bare python3 command now goes through the
+    launcher; "unrecognised": other hook commands that start a bare Python, left alone.
     """
     claude = os.path.join(os.path.abspath(repo), "claude")
     record_path = os.path.join(claude, "engine.json")
@@ -388,11 +422,11 @@ def upgrade(repo, force=False):
     if edited and not force:
         raise LayerError("these engine files were edited in %s: %s. Move the change to the kit, or pass "
                          "--force to overwrite them." % (repo, ", ".join(edited)))
-    registry, wiring = _upgraded_hooks(claude)
+    registry, wiring, rewritten, unrecognised = _upgraded_hooks(claude)
     _refuse_undeclared(registry, wiring)
 
     wanted = [relative.replace(os.sep, "/") for relative in engine_files()]
-    report = {"updated": [], "added": [], "removed": []}
+    report = {"updated": [], "added": [], "removed": [], "rewritten": rewritten, "unrecognised": unrecognised}
     hashes = {}
     for relative in wanted:
         source = os.path.join(ENGINE, relative)
@@ -429,8 +463,9 @@ def _upgraded_hooks(claude):
     registry = dict(engine_hooks["registry"], **repo_hooks)
     current = _read_json(os.path.join(claude, "hooks", "hooks.json"))
     kept = _drop_wiring(current.get("hooks", {}), old_engine | set(engine_hooks["registry"]))
+    kept, rewritten, unrecognised = with_launcher(kept)
     wiring = dict(current, hooks=merge_wiring(engine_hooks["hooks"], kept))
-    return registry, wiring
+    return registry, wiring, rewritten, unrecognised
 
 
 def _drop_wiring(wiring, hook_names):

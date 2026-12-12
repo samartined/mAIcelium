@@ -14,12 +14,9 @@ import sys
 import pytest
 
 from _lib.layer_kit import generator, leaks
+from _marks import requires_symlink
 
 KIT = os.path.dirname(generator.__file__)
-# The engine needs fcntl and symlinks, so the tests that run it exist only on Linux and
-# macOS. They are left undefined elsewhere rather than skipped: CI allows no skipped test.
-ENGINE_RUNS_HERE = True  # TEMP(#89): run the engine on Windows CI to inventory what breaks
-
 # Shapes that tie a file to one machine or person, whoever runs the tests. The reserved
 # example domains (RFC 2606) are fine for test fixtures.
 MACHINE_SPECIFIC = re.compile(r"/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:\\Users\\|[\w.+-]+@(?!example\.)[\w-]+\.[\w.]+")
@@ -89,22 +86,23 @@ def test_a_plugin_name_must_be_a_folder_safe_slug(tmp_path):
         generator.create(str(tmp_path / "x"), name="Acme Skills!", owner="Ada")
 
 
-if ENGINE_RUNS_HERE:
-    @pytest.mark.parametrize("suite", [
-        "test_global_links.py", "test_dispatcher.py", "test_session_start.py",
-        "test_maintenance.py", "test_doctor.py", "test_repo_invariants.py", "test_identity.py",
-        "test_filelock.py",
-    ])
-    def test_a_new_repo_passes_its_own_engine_suites(tmp_path, suite):
-        destination = tmp_path / "acme-skills"
-        generator.create(str(destination), name="acme-skills", owner="Ada")
-        completed = subprocess.run(
-            [sys.executable, str(destination / "claude" / "tests" / suite)],
-            capture_output=True, text=True, timeout=300,
-            env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
-                     GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid"),
-        )
-        assert completed.returncode == 0, completed.stdout + completed.stderr
+# The engine links skills with symlinks, which Windows allows only with Developer Mode on.
+@requires_symlink
+@pytest.mark.parametrize("suite", [
+    "test_global_links.py", "test_dispatcher.py", "test_session_start.py",
+    "test_maintenance.py", "test_doctor.py", "test_repo_invariants.py", "test_identity.py",
+    "test_filelock.py",
+])
+def test_a_new_repo_passes_its_own_engine_suites(tmp_path, suite):
+    destination = tmp_path / "acme-skills"
+    generator.create(str(destination), name="acme-skills", owner="Ada")
+    completed = subprocess.run(
+        [sys.executable, str(destination / "claude" / "tests" / suite)],
+        capture_output=True, text=True, timeout=300,
+        env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                 GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid"),
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 
