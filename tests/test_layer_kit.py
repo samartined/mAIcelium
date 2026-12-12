@@ -92,6 +92,7 @@ if ENGINE_RUNS_HERE:
     @pytest.mark.parametrize("suite", [
         "test_global_links.py", "test_dispatcher.py", "test_session_start.py",
         "test_maintenance.py", "test_doctor.py", "test_repo_invariants.py", "test_identity.py",
+        "test_filelock.py",
     ])
     def test_a_new_repo_passes_its_own_engine_suites(tmp_path, suite):
         destination = tmp_path / "acme-skills"

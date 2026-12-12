@@ -27,8 +27,10 @@ import json, sys
 payload = json.load(sys.stdin)
 with open(%r, "a") as marker:
     marker.write("ran\\n")
-print(json.dumps({"seen": payload.get("tool_name")}))
-sys.stderr.write("note\\n")
+# Bytes, not text: text-mode streams on Windows turn "\\n" into "\\r\\n", and the
+# test checks that the dispatcher passes the hook's bytes through untouched.
+sys.stdout.buffer.write(json.dumps({"seen": payload.get("tool_name")}).encode() + b"\\n")
+sys.stderr.buffer.write(b"note\\n")
 sys.exit(%d)
 """
 
@@ -81,7 +83,9 @@ class PassThrough(DispatcherCase):
 
 class StepsAside(DispatcherCase):
     def test_when_user_settings_register_the_same_script(self):
-        self.register(self.user_settings, self.script)
+        # Quoted as a hook command must be: Claude Code runs hooks through bash (Git
+        # Bash on Windows), which would drop the backslashes of a bare Windows path.
+        self.register(self.user_settings, "'%s'" % self.script)
         self.assertEqual(self.dispatch(), (0, b"", b""))
         self.assertFalse(self.ran())
 
@@ -94,7 +98,7 @@ class StepsAside(DispatcherCase):
         other = os.path.join(self.root, "elsewhere", "guard.py")
         os.makedirs(os.path.dirname(other))
         shutil.copy(self.script, other)
-        self.register(self.user_settings, other)
+        self.register(self.user_settings, "'%s'" % other)
         self.dispatch()
         self.assertTrue(self.ran())
 

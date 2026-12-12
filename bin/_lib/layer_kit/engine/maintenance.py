@@ -15,7 +15,6 @@ Git never waits for a password, and a second copy steps aside while one runs.
 """
 
 import contextlib
-import fcntl
 import os
 import subprocess
 import sys
@@ -25,6 +24,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import filelock  # noqa: E402
 import global_links  # noqa: E402
 import identity  # noqa: E402
 
@@ -49,15 +49,13 @@ def git_environment(environ):
 def single_run(state_dir):
     os.makedirs(state_dir, exist_ok=True)
     with open(os.path.join(state_dir, LOCK), "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not filelock.try_lock(handle):
             yield False
             return
         try:
             yield True
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            filelock.unlock(handle)
 
 
 def last_live_check(state_dir):

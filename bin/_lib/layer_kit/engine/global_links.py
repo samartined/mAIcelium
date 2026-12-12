@@ -13,11 +13,12 @@ when it takes a name the engine wants.
 """
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
 import time
+
+import filelock
 
 MANIFEST = "manifest.json"
 ALIASES = "aliases.json"
@@ -161,19 +162,15 @@ def _locked(state_dir):
     os.makedirs(state_dir, exist_ok=True)
     with open(os.path.join(state_dir, LOCK), "a") as handle:
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    yield False
-                    return
-                time.sleep(0.02)
+        while not filelock.try_lock(handle):
+            if time.monotonic() > deadline:
+                yield False
+                return
+            time.sleep(0.02)
         try:
             yield True
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            filelock.unlock(handle)
 
 
 def _load(state_dir, name):
