@@ -17,7 +17,7 @@ from _lib.layer_kit import generator, leaks
 KIT = os.path.dirname(generator.__file__)
 # The engine needs fcntl and symlinks, so the tests that run it exist only on Linux and
 # macOS. They are left undefined elsewhere rather than skipped: CI allows no skipped test.
-ENGINE_RUNS_HERE = os.name == "posix"
+ENGINE_RUNS_HERE = True  # TEMP(#89): run the engine on Windows CI to inventory what breaks
 
 # Shapes that tie a file to one machine or person, whoever runs the tests. The reserved
 # example domains (RFC 2606) are fine for test fixtures.

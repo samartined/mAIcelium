@@ -24,7 +24,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO_ROOT, "bin", "kit.py")
 # The engine needs fcntl and symlinks, so the tests that run it exist only on Linux and
 # macOS. They are left undefined elsewhere rather than skipped: CI allows no skipped test.
-ENGINE_RUNS_HERE = os.name == "posix"
+ENGINE_RUNS_HERE = True  # TEMP(#89): run the engine on Windows CI to inventory what breaks
 
 
 def write(root, relative, text):
