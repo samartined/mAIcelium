@@ -138,7 +138,8 @@ class Speed(StartCase):
 
 class Detaches(unittest.TestCase):
     """The maintenance run must outlive the hook. start_new_session exists only on POSIX;
-    Windows needs creation flags instead, or the run stays tied to the hook's console."""
+    Windows needs creation flags instead, and a hidden console so its git calls open no
+    window."""
 
     def test_the_maintenance_run_is_started_detached_on_this_os(self):
         calls = []
@@ -148,8 +149,9 @@ class Detaches(unittest.TestCase):
         session_start._spawn([sys.executable, __file__])
         self.assertEqual(len(calls), 1)
         if os.name == "nt":
-            flags = session_start.subprocess.DETACHED_PROCESS | session_start.subprocess.CREATE_NEW_PROCESS_GROUP
+            flags = session_start.subprocess.CREATE_NO_WINDOW | session_start.subprocess.CREATE_NEW_PROCESS_GROUP
             self.assertEqual(calls[0].get("creationflags", 0) & flags, flags)
+            self.assertFalse(calls[0]["creationflags"] & session_start.subprocess.DETACHED_PROCESS)
         else:
             self.assertTrue(calls[0].get("start_new_session"))
 

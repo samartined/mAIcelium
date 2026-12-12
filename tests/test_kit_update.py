@@ -181,3 +181,22 @@ def test_the_command_line_upgrades_and_reports(repo, tmp_path):
                           text=True, env=dict(os.environ, MAICELIUM_CALLER_CWD=str(tmp_path), MAICELIUM_ROOT=str(tmp_path / "ws")))
     assert done.returncode == 0, done.stderr
     assert "engine is up to date" in done.stdout
+
+
+def test_a_record_written_from_a_crlf_checkout_still_matches(repo):
+    """A kit made by an older mAIcelium from a Windows checkout recorded the hashes of
+    CRLF files. Those files are unedited, so update must not refuse them."""
+    import hashlib
+    claude = os.path.join(repo, "claude")
+    record_path = os.path.join(claude, "engine.json")
+    record = json.loads(read(repo, "claude/engine.json"))
+    for relative in record["files"]:
+        path = os.path.join(claude, relative)
+        with open(path, "rb") as handle:
+            data = handle.read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        with open(path, "wb") as handle:
+            handle.write(data)
+        record["files"][relative] = hashlib.sha256(data).hexdigest()
+    with open(record_path, "w") as handle:
+        json.dump(record, handle)
+    generator.upgrade(repo)

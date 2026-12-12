@@ -159,6 +159,15 @@ def _sha256(path):
         return hashlib.sha256(handle.read().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def _unedited(path, digest):
+    """True when path still holds what the record hashed. Records written before #89
+    hashed the raw bytes, CRLF included when the kit came from a Windows checkout."""
+    if _sha256(path) == digest:
+        return True
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest() == digest
+
+
 # Hook commands start Python through the engine's launcher, which skips an interpreter
 # that does not start, such as the Windows Store stub (#89). Layers made before that
 # call bare python3; the kit rewrites that exact form and reports any other.
@@ -418,7 +427,8 @@ def upgrade(repo, force=False):
                          "local edits. Pass --force to replace them with the kit's." % repo)
     record = record or {}
     edited = sorted(relative for relative, digest in record.items()
-                    if os.path.isfile(os.path.join(claude, relative)) and _sha256(os.path.join(claude, relative)) != digest)
+                    if os.path.isfile(os.path.join(claude, relative))
+                    and not _unedited(os.path.join(claude, relative), digest))
     if edited and not force:
         raise LayerError("these engine files were edited in %s: %s. Move the change to the kit, or pass "
                          "--force to overwrite them." % (repo, ", ".join(edited)))

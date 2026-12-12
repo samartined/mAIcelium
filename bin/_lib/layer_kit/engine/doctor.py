@@ -92,10 +92,33 @@ def format_report(diagnosis):
     return "\n".join(lines)
 
 
+NO_SYMLINK_PRIVILEGE = (
+    "nothing linked: Windows refused to create a symbolic link, and the plugin and the "
+    "skills are symbolic links. Turn on Developer Mode (Settings > System > For "
+    "developers), open a new terminal and run doctor.py --fix again."
+)
+_ERROR_PRIVILEGE_NOT_HELD = 1314
+
+
+def _can_link(folder):
+    """False when Windows refuses symbolic links for lack of privilege (Developer Mode off)."""
+    probe = os.path.join(folder, ".doctor-link-probe-%d" % os.getpid())
+    try:
+        os.symlink(folder, probe)
+    except OSError as error:
+        if getattr(error, "winerror", None) == _ERROR_PRIVILEGE_NOT_HELD:
+            return False
+        raise
+    os.remove(probe)
+    return True
+
+
 def fix(repo_root, home, state_dir):
     skills_dir = _skills_dir(home)
     actions = []
     os.makedirs(skills_dir, exist_ok=True)
+    if not _can_link(skills_dir):
+        return [NO_SYMLINK_PRIVILEGE]
     plugin = _plugin_state(repo_root, skills_dir)
     if plugin == "missing":
         os.symlink(os.path.join(repo_root, "claude"), os.path.join(skills_dir, PLUGIN_LINK))

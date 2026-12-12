@@ -140,7 +140,7 @@ def test_the_generated_hook_command_skips_a_python3_that_does_not_start(tmp_path
     # The stubs come first; sh's own folder follows so the command can start sh.
     sh_dir = os.path.dirname(shutil.which("sh", path=os.path.dirname(_hook_bash()) + os.pathsep + os.environ["PATH"]))
     env = dict(os.environ, PATH=str(stubs) + os.pathsep + sh_dir, HOME=str(home), USERPROFILE=str(home),
-               CLAUDE_PLUGIN_ROOT=str(destination / "claude").replace("\\", "/"),
+               CLAUDE_PLUGIN_ROOT=str(destination / "claude"),
                SKILLS_REPO_NESTED="1")
     completed = subprocess.run([_hook_bash(), "-c", command], input='{"hook_event_name": "SessionStart"}',
                                capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path))

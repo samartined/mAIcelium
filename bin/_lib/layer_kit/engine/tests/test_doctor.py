@@ -122,6 +122,24 @@ class Fix(DoctorCase):
         self.assertEqual(self.diagnose()["plugin"], "foreign")
 
 
+class NoSymlinkPrivilege(DoctorCase):
+    """Windows creates symbolic links only with Developer Mode on (error 1314 otherwise).
+    --fix must say so and change nothing, not stop with a traceback halfway."""
+
+    def test_fix_explains_developer_mode_and_changes_nothing(self):
+        def refuse(*args, **kwargs):
+            error = OSError(22, "A required privilege is not held by the client")
+            error.winerror = 1314
+            raise error
+        original = doctor.os.symlink
+        doctor.os.symlink = refuse
+        self.addCleanup(setattr, doctor.os, "symlink", original)
+        actions = self.fix()
+        self.assertTrue(any("Developer Mode" in action for action in actions), actions)
+        self.assertFalse(os.path.lexists(self.plugin_link()))
+        self.assertFalse(os.path.lexists(os.path.join(self.skills_dir, "alpha")))
+
+
 class HardRulesImport(DoctorCase):
     """The hard rules reach a session only through an import in ~/.claude/CLAUDE.md.
     A machine without that file loaded none of them, and nothing said so."""
