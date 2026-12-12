@@ -1,20 +1,20 @@
 @echo off
-REM Cross-platform Python launcher shim (Windows).
-REM Tries python3, then python, then the `py` launcher with -3.
-where python3 >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-  python3 %*
-  exit /b %ERRORLEVEL%
+REM Cross-platform Python launcher shim (Windows, for running the scripts by
+REM hand from cmd; hooks use bin/py.sh through Git Bash).
+REM Runs the first interpreter that actually starts: python3, python, then the
+REM `py` launcher with -3. Existing is not enough: Windows "App execution
+REM aliases" put python3.exe and python.exe stubs on PATH that only point to the
+REM Microsoft Store and exit non-zero (#85).
+REM The interpreter runs on a top-level line, so the %ERRORLEVEL% on the next
+REM line is read after it exits; inside a ( ) block cmd would expand it first.
+setlocal
+set "PYCMD="
+python3 -c "" >nul 2>&1 && set "PYCMD=python3"
+if not defined PYCMD python -c "" >nul 2>&1 && set "PYCMD=python"
+if not defined PYCMD py -3 -c "" >nul 2>&1 && set "PYCMD=py -3"
+if not defined PYCMD (
+  echo py.cmd: no working python interpreter in PATH, tried python3, python, py -3 1>&2
+  exit /b 127
 )
-where python >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-  python %*
-  exit /b %ERRORLEVEL%
-)
-where py >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-  py -3 %*
-  exit /b %ERRORLEVEL%
-)
-echo py.cmd: no python interpreter found in PATH 1>&2
-exit /b 127
+%PYCMD% %*
+exit /b %ERRORLEVEL%

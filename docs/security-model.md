@@ -46,7 +46,10 @@ The hook commands use `"${CLAUDE_PROJECT_DIR:-.}"/…` paths, so they work from
 any working directory, and fall back to the working directory when a runner does
 not set `CLAUDE_PROJECT_DIR`. On Windows, Claude Code runs command hooks with Git Bash, so
 `bin/py.sh` is the launcher there too. `bin/py.cmd` is for running the scripts
-by hand from `cmd`.
+by hand from `cmd`. Both run the first of `python3`, `python` and `py -3` that
+actually starts, not the first that exists: Windows' App execution aliases put
+Microsoft Store stubs named `python3.exe` and `python.exe` on `PATH` that only
+exit with an error, and a guard that cannot start blocks the tool call.
 
 ## Decision contract
 
