@@ -178,6 +178,37 @@ class LeavesItAlone(MaintenanceCase):
             failed = subprocess.CompletedProcess([], 128, "", stderr)
             self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
 
+    def test_the_detail_survives_a_translated_fatal_prefix(self):
+        """Git translates `fatal:`; its generic message then still ends the block before a blank line."""
+        samples = {
+            "unresolved ssh host": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "missing local remote": (
+                "fataal: '/srv/missing.git' lijkt geen git repository te zijn\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "fataal: '/srv/missing.git' lijkt geen git repository te zijn"),
+            "https failure": (
+                "fataal: geen toegang tot 'https://example.invalid/x.git/': host onbekend\n",
+                "fataal: geen toegang tot 'https://example.invalid/x.git/': host onbekend"),
+            "server banner with a blank line": (
+                "Welcome to example.invalid\n\nAuthorised use only.\n"
+                "git@example.invalid: Permission denied (publickey).\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "git@example.invalid: Permission denied (publickey)."),
+            "generic message alone": (
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "fataal: kon niet lezen van remote repository."),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
     def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))

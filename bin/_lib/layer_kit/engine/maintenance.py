@@ -131,8 +131,9 @@ def pull_with_detail(repo_root, environ):
 def _fetch_failure(git):
     """None when the fetch worked. Else the line that names the cause: the one just before git's
     first `fatal:` (ssh's own verdict, after any banner or notice it printed), or that fatal line
-    when git speaks first (https, a local path) or only warned or hinted before it, or the last
-    line when there is no fatal one. What follows the first fatal line is generic advice."""
+    when git speaks first (https, a local path) or only warned or hinted before it. What follows
+    the first fatal line is generic advice. Without a `fatal:` line (git translates it), see
+    `_untranslated_cause`."""
     try:
         completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
@@ -142,11 +143,26 @@ def _fetch_failure(git):
     lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
     if not lines:
         return "git fetch exited with %d" % completed.returncode
-    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), len(lines))
+    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), None)
+    if first_fatal is None:
+        return _untranslated_cause(completed.stderr, lines)[:DETAIL_LIMIT]
     cause = lines[max(first_fatal - 1, 0)]
-    if first_fatal < len(lines) and cause.lower().startswith(("warning:", "hint:")):
+    if cause.lower().startswith(("warning:", "hint:")):
         cause = lines[first_fatal]
     return cause[:DETAIL_LIMIT]
+
+
+def _untranslated_cause(stderr, lines):
+    """Git's generic failure ("Could not read from remote repository", a blank line, then advice)
+    is the last thing before the last blank line (a server banner may hold blank lines of its
+    own earlier on), so the cause is the line before it, or that message when nothing precedes
+    it. With no blank line, the last line is git's own message."""
+    raw = stderr.rstrip().splitlines()
+    blanks = [index for index, line in enumerate(raw) if not line.strip()]
+    if not blanks:
+        return lines[-1]
+    block = [line.strip() for line in raw[:blanks[-1]] if line.strip()]
+    return block[-2] if len(block) >= 2 else (block[-1] if block else lines[-1])
 
 
 def _fast_forward(git):
