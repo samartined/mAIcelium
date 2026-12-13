@@ -92,6 +92,10 @@ class Diagnose(DoctorCase):
         self.write_settings({"PreToolUse": [self.legacy_group()]})
         self.assertEqual(self.diagnose()["legacy"], [self.hook_script])
 
+    def test_the_reason_a_pull_failed_is_reported(self):
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "detail": "Permission denied (publickey)."})
+        self.assertIn("last pull: offline (Permission denied (publickey).)", doctor.format_report(self.diagnose()))
+
     def test_a_live_tree_off_main_is_reported(self):
         self.fix()
         subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "experiment"], check=True)
@@ -169,7 +173,7 @@ class HardRulesImport(DoctorCase):
         self.assertEqual(self.diagnose()["hard_rules"], "missing")
 
     def test_an_import_written_from_home_counts(self):
-        self.write_claude_md("# notes\n@~/%s\n" % os.path.relpath(os.path.join(self.repo, "claude", "hard-rules.md"), self.home))
+        self.write_claude_md("# notes\n@~/%s\n" % os.path.relpath(os.path.join(self.repo, "claude", "hard-rules.md"), self.home).replace(os.sep, "/"))
         self.assertEqual(self.diagnose()["hard_rules"], "ok")
 
     def test_fix_creates_the_file_with_the_import(self):
@@ -188,6 +192,75 @@ class HardRulesImport(DoctorCase):
     def test_uninstall_removes_only_the_import(self):
         self.write_claude_md("# my notes\n")
         self.fix()
+        doctor.uninstall(self.repo, self.home, self.state)
+        self.assertEqual(self.read_claude_md(), "# my notes\n")
+
+    # Claude Code loads an `@` import only when its path uses `/`: `@~/x` and `@C:/x` load,
+    # while `@~\x`, `@C:\x` and a mixed `@~/a\b` stay plain text, so the rules reach no
+    # session. Windows paths come with `\`, so the doctor must write `/` and must not take a
+    # line with `\` for a working import.
+
+    def hard_rules(self):
+        return os.path.join(self.repo, "claude", "hard-rules.md")
+
+    def with_backslashes(self, path):
+        return path.replace("/", "\\")
+
+    def legacy_tilde_line(self):
+        return "@~\\" + self.with_backslashes(os.path.relpath(self.hard_rules(), self.home))
+
+    def import_lines(self):
+        return [line for line in self.read_claude_md().splitlines() if "hard-rules.md" in line]
+
+    def backups(self):
+        return [name for name in os.listdir(os.path.dirname(self.claude_md())) if name.startswith("CLAUDE.md.bak-")]
+
+    def test_the_import_is_rendered_with_forward_slashes(self):
+        home = "C:\\profiles\\owner"
+        self.assertEqual(doctor.render_import(home + "\\dev\\layer\\claude\\hard-rules.md", home, "\\"),
+                         "@~/dev/layer/claude/hard-rules.md")
+        self.assertEqual(doctor.render_import("D:\\layer\\claude\\hard-rules.md", home, "\\"),
+                         "@D:/layer/claude/hard-rules.md")
+        self.assertEqual(doctor.render_import("/srv/owner/dev/layer/claude/hard-rules.md", "/srv/owner", "/"),
+                         "@~/dev/layer/claude/hard-rules.md")
+
+    def test_fix_from_home_writes_a_tilde_import_that_a_second_fix_keeps(self):
+        self.home = self.root
+        self.fix()
+        self.assertEqual(self.read_claude_md(), "@~/repo/claude/hard-rules.md\n")
+        self.assertEqual(self.diagnose()["hard_rules"], "ok")
+        self.fix()
+        self.assertEqual(self.read_claude_md(), "@~/repo/claude/hard-rules.md\n")
+
+    def test_a_tilde_line_with_backslashes_is_not_loaded(self):
+        self.write_claude_md(self.legacy_tilde_line() + "\n")
+        diagnosis = self.diagnose()
+        self.assertEqual(diagnosis["hard_rules"], "unloadable")
+        self.assertFalse(doctor.healthy(diagnosis))
+
+    def test_an_absolute_line_with_backslashes_is_not_loaded(self):
+        self.write_claude_md("@" + self.with_backslashes(self.hard_rules()) + "\n")
+        self.assertEqual(self.diagnose()["hard_rules"], "unloadable")
+
+    def test_fix_rewrites_a_line_with_backslashes_in_place_and_keeps_a_backup(self):
+        self.write_claude_md("# notes\n%s\n# more notes\n" % self.legacy_tilde_line())
+        self.fix()
+        lines = self.read_claude_md().splitlines()
+        self.assertEqual((lines[0], lines[2], len(lines)), ("# notes", "# more notes", 3))
+        self.assertNotIn("\\", lines[1])
+        self.assertEqual(self.diagnose()["hard_rules"], "ok")
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_fix_collapses_repeated_imports_into_the_first_one_that_loads(self):
+        good = "@" + self.hard_rules().replace("\\", "/")
+        self.write_claude_md("%s\n%s\n%s\n" % (self.legacy_tilde_line(), good, good))
+        self.assertEqual(self.diagnose()["hard_rules"], "duplicated")
+        self.fix()
+        self.assertEqual(self.import_lines(), [good])
+        self.assertEqual(self.diagnose()["hard_rules"], "ok")
+
+    def test_uninstall_removes_a_line_with_backslashes(self):
+        self.write_claude_md("# my notes\n%s\n" % self.legacy_tilde_line())
         doctor.uninstall(self.repo, self.home, self.state)
         self.assertEqual(self.read_claude_md(), "# my notes\n")
 

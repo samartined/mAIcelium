@@ -34,15 +34,56 @@ LIVE_TIMEOUT_SECONDS = 900
 LOCK = "maintenance.lock"
 PULL = "pull.json"
 LIVE = "live_check.json"
+DETAIL_LIMIT = 200
+# ssh clients git does not drive with OpenSSH options (ssh.variant in git-config), plus
+# `simple`, the variant that takes no options at all.
+NOT_OPENSSH = {"plink", "putty", "tortoiseplink", "simple"}
 
 
-def git_environment(environ):
+def git_environment(environ, ssh_command=None, ssh_variant=None):
+    """The environment for unattended git. BatchMode goes on the ssh command git would use
+    anyway, picked in git's own order: GIT_SSH_COMMAND, core.sshCommand (`ssh_command`),
+    GIT_SSH, plain ssh; setting GIT_SSH_COMMAND overrides the other two. A command set by
+    GIT_SSH, or a client that is not OpenSSH, is left as it is: no prompt, no stdin and the
+    timeout still keep git from waiting."""
     environment = dict(environ)
     environment["GIT_TERMINAL_PROMPT"] = "0"
-    ssh = environment.get("GIT_SSH_COMMAND") or "ssh"
-    if "BatchMode" not in ssh:
-        environment["GIT_SSH_COMMAND"] = ssh + " -o BatchMode=yes"
+    command = environment.get("GIT_SSH_COMMAND", "").strip() or ssh_command
+    if not command and environment.get("GIT_SSH"):
+        return environment
+    command = command or "ssh"
+    variant = environment.get("GIT_SSH_VARIANT") or ssh_variant
+    if "BatchMode" not in command and _speaks_openssh(command, variant):
+        environment["GIT_SSH_COMMAND"] = command + " -o BatchMode=yes"
     return environment
+
+
+def _speaks_openssh(command, variant):
+    """As git decides it: the ssh variant when set, else the program's name. Any variant other
+    than these, `auto` aside, is OpenSSH to git."""
+    if variant and variant != "auto":
+        return variant not in NOT_OPENSSH
+    return _program_name(command) not in NOT_OPENSSH
+
+
+def _program_name(command):
+    text = command.strip()
+    program = text[1:].split(text[0], 1)[0] if text[0] in "\"'" else text.split()[0]
+    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-len(".exe")] if name.endswith(".exe") else name
+
+
+def _ssh_settings(repo_root, environ):
+    """core.sshCommand and ssh.variant as git reads them for this repo; None when unset."""
+    return [_git_config(repo_root, key, environ) for key in ("core.sshCommand", "ssh.variant")]
+
+
+def _git_config(repo_root, key, environ):
+    completed = subprocess.run(
+        ["git", "-C", repo_root, "config", "--get", key], capture_output=True, text=True, encoding="utf-8",
+        errors="replace", env=dict(environ), stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+    )
+    return completed.stdout.strip() or None
 
 
 @contextlib.contextmanager
@@ -64,7 +105,12 @@ def last_live_check(state_dir):
 
 def pull(repo_root, environ):
     """Fast-forward a clean main; return what happened in a few words."""
-    environment = git_environment(environ)
+    return pull_with_detail(repo_root, environ)[0]
+
+
+def pull_with_detail(repo_root, environ):
+    """As `pull`, with git's own words on why the fetch failed, or None."""
+    environment = git_environment(environ, *_ssh_settings(repo_root, environ))
 
     def git(*args):
         return subprocess.run(
@@ -73,14 +119,37 @@ def pull(repo_root, environ):
         )
 
     if git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() != DEFAULT_BRANCH:
-        return "skipped: not on main"
+        return "skipped: not on main", None
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-        return "skipped: local changes"
+        return "skipped: local changes", None
+    failure = _fetch_failure(git)
+    if failure:
+        return "offline", failure
+    return _fast_forward(git), None
+
+
+def _fetch_failure(git):
+    """None when the fetch worked. Else the line that names the cause: the one just before git's
+    first `fatal:` (ssh's own verdict, after any banner or notice it printed), or that fatal line
+    when git speaks first (https, a local path) or only warned or hinted before it, or the last
+    line when there is no fatal one. What follows the first fatal line is generic advice."""
     try:
-        if git("fetch", "--quiet", "origin", DEFAULT_BRANCH).returncode != 0:
-            return "offline"
+        completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
-        return "offline"
+        return "timed out"
+    if completed.returncode == 0:
+        return None
+    lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
+    if not lines:
+        return "git fetch exited with %d" % completed.returncode
+    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), len(lines))
+    cause = lines[max(first_fatal - 1, 0)]
+    if first_fatal < len(lines) and cause.lower().startswith(("warning:", "hint:")):
+        cause = lines[first_fatal]
+    return cause[:DETAIL_LIMIT]
+
+
+def _fast_forward(git):
     remote = "origin/" + DEFAULT_BRANCH
     if git("rev-parse", "HEAD").stdout == git("rev-parse", remote).stdout:
         return "current"
@@ -101,10 +170,10 @@ def run(repo_root, skills_dir, state_dir, claude_version, run_live_checks, now=t
             summary["pull"] = "busy"
             return summary
         try:
-            summary["pull"] = pull(repo_root, environ)
+            summary["pull"], detail = pull_with_detail(repo_root, environ)
         except Exception as error:
-            summary["pull"] = "error: %s" % error
-        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "at": now()})
+            summary["pull"], detail = "error: %s" % error, None
+        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "detail": detail, "at": now()})
         global_links.sync(repo_root, skills_dir, state_dir, exclude=global_links.load_exclusions(repo_root))
         summary["live_check"] = _live_check(state_dir, claude_version, run_live_checks, now)
     return summary
