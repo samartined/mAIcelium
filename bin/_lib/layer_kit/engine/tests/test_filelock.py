@@ -45,7 +45,7 @@ class FileLock(unittest.TestCase):
 
     def test_another_process_holding_it_makes_the_attempt_fail_without_waiting(self):
         holder = subprocess.Popen([sys.executable, "-c", HOLD % (CLAUDE_DIR, self.path)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         self.addCleanup(holder.wait, 30)
         self.addCleanup(holder.stdin.close)
         self.assertEqual(holder.stdout.readline().strip(), "held")

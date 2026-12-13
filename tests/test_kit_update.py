@@ -200,3 +200,10 @@ def test_a_record_written_from_a_crlf_checkout_still_matches(repo):
     with open(record_path, "w") as handle:
         json.dump(record, handle)
     generator.upgrade(repo)
+
+
+def test_an_engine_file_already_equal_to_the_kits_is_not_an_edit(repo, newer_kit):
+    """The owner moved their fix into the kit, so their file now equals the kit's: update
+    must take it without --force, as its refusal message asks."""
+    shutil.copyfile(os.path.join(newer_kit, "maintenance.py"), os.path.join(repo, "claude", "maintenance.py"))
+    generator.upgrade(repo)

@@ -30,7 +30,7 @@ def _make_writable_and_retry(function, path, _):
 def git(cwd, *args):
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
-        cwd=cwd, capture_output=True, text=True, check=True,
+        cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     ).stdout.strip()
 
 

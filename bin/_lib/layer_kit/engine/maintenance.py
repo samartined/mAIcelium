@@ -68,7 +68,7 @@ def pull(repo_root, environ):
 
     def git(*args):
         return subprocess.run(
-            ["git", "-C", repo_root, *args], capture_output=True, text=True,
+            ["git", "-C", repo_root, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=environment, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
         )
 
@@ -123,7 +123,7 @@ def _live_check(state_dir, claude_version, run_live_checks, now):
 def _installed_claude_version():
     try:
         completed = subprocess.run(
-            ["claude", "--version"], capture_output=True, text=True,
+            ["claude", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -136,7 +136,7 @@ def _run_live_checks():
     try:
         completed = subprocess.run(
             [sys.executable, os.path.join(HERE, "tests", "test_live_platform.py")],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=LIVE_TIMEOUT_SECONDS,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=LIVE_TIMEOUT_SECONDS,
             env=dict(os.environ, **{identity.NESTED_ENV: "1"}),
         )
     except subprocess.TimeoutExpired:

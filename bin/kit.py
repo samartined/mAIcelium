@@ -136,6 +136,7 @@ def _print_created(report, name, owner):
             print("%s: %s" % (label, ", ".join(report[key])))
     print("Next: put it in its own git repo (for example on GitHub), then on each machine run")
     print("  python3 %s --fix" % os.path.join(report["path"], "claude", "doctor.py"))
+    print("(on Windows use python or py -3 instead of python3, with Developer Mode on)")
 
 
 def _create(args):

@@ -159,6 +159,12 @@ def _sha256(path):
         return hashlib.sha256(handle.read().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def _same_as_kit(claude, relative):
+    """True when the repo's copy already equals this kit's: the change was moved to the kit."""
+    source = os.path.join(ENGINE, relative)
+    return os.path.isfile(source) and _sha256(source) == _sha256(os.path.join(claude, relative))
+
+
 def _unedited(path, digest):
     """True when path still holds what the record hashed. Records written before #89
     hashed the raw bytes, CRLF included when the kit came from a Windows checkout."""
@@ -428,7 +434,8 @@ def upgrade(repo, force=False):
     record = record or {}
     edited = sorted(relative for relative, digest in record.items()
                     if os.path.isfile(os.path.join(claude, relative))
-                    and not _unedited(os.path.join(claude, relative), digest))
+                    and not _unedited(os.path.join(claude, relative), digest)
+                    and not _same_as_kit(claude, relative))
     if edited and not force:
         raise LayerError("these engine files were edited in %s: %s. Move the change to the kit, or pass "
                          "--force to overwrite them." % (repo, ", ".join(edited)))

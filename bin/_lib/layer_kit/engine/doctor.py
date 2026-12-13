@@ -176,7 +176,7 @@ def _plugin_state(repo_root, skills_dir):
 def _branch(repo_root):
     completed = subprocess.run(
         ["git", "-C", repo_root, "symbolic-ref", "--quiet", "--short", "HEAD"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return completed.stdout.strip() or None
 

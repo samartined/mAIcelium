@@ -146,3 +146,23 @@ def test_the_generated_hook_command_skips_a_python3_that_does_not_start(tmp_path
                                capture_output=True, text=True, timeout=60, env=env, cwd=str(tmp_path))
     assert completed.returncode == 0, completed.stderr
     assert "Microsoft Store" not in completed.stderr
+
+
+def test_engine_text_mode_subprocess_calls_name_their_encoding():
+    """Windows decodes text-mode output with the locale's code page (cp1252), which fails on
+    UTF-8 such as the "❯" `claude plugin validate` prints; the reader thread dies and
+    stdout stays None (#89, seen on a real Windows machine)."""
+    found = []
+    for folder, subfolders, names in os.walk(os.path.join(KIT, "engine")):
+        subfolders[:] = [name for name in subfolders if name != "__pycache__"]
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            path = os.path.join(folder, name)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            for call in re.finditer(r"subprocess\.(?:run|Popen|check_output)\((?:[^()]|\([^()]*\))*\)", text):
+                if "text=True" in call.group(0) and "encoding=" not in call.group(0):
+                    line = text.count("\n", 0, call.start()) + 1
+                    found.append("%s:%d" % (os.path.relpath(path, KIT), line))
+    assert found == []
