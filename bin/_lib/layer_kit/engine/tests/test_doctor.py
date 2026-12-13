@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,6 +96,19 @@ class Diagnose(DoctorCase):
     def test_the_reason_a_pull_failed_is_reported(self):
         doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "detail": "Permission denied (publickey)."})
         self.assertIn("last pull: offline (Permission denied (publickey).)", doctor.format_report(self.diagnose()))
+
+    def test_a_pull_failing_for_two_weeks_needs_attention(self):
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 15 * 86400, "last_failure": time.time()})
+        diagnosis = self.diagnose()
+        self.assertFalse(doctor.healthy(diagnosis))
+        self.assertIn("failing for 15 days", doctor.format_report(diagnosis))
+
+    def test_a_pull_failing_for_a_day_is_only_offline(self):
+        self.fix()
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 86400, "last_failure": time.time()})
+        diagnosis = self.diagnose()
+        self.assertTrue(doctor.healthy(diagnosis), doctor.format_report(diagnosis))
+        self.assertNotIn("failing for", doctor.format_report(diagnosis))
 
     def test_a_live_tree_off_main_is_reported(self):
         self.fix()
@@ -258,6 +272,46 @@ class HardRulesImport(DoctorCase):
         self.fix()
         self.assertEqual(self.import_lines(), [good])
         self.assertEqual(self.diagnose()["hard_rules"], "ok")
+
+    # A space ends an import's path unless a backslash escapes it (`my\ repo`), the one `\`
+    # that loads; a raw space or a quoted path does not load.
+
+    def spaced_repo_under_home(self):
+        self.home = self.root
+        os.makedirs(os.path.join(self.home, ".claude"), exist_ok=True)
+        spaced = os.path.join(self.root, "my repo")
+        os.rename(self.repo, spaced)
+        self.repo = spaced
+
+    def test_spaces_are_rendered_escaped(self):
+        home = "C:\\profiles\\owner"
+        self.assertEqual(doctor.render_import(home + "\\dev\\my layer\\claude\\hard-rules.md", home, "\\"),
+                         "@~/dev/my\\ layer/claude/hard-rules.md")
+        self.assertEqual(doctor.render_import("D:\\my layer\\claude\\hard-rules.md", home, "\\"),
+                         "@D:/my\\ layer/claude/hard-rules.md")
+        self.assertEqual(doctor.render_import("/srv/owner/my layer/claude/hard-rules.md", "/srv/owner", "/"),
+                         "@~/my\\ layer/claude/hard-rules.md")
+
+    def test_fix_writes_a_repo_path_with_a_space_escaped_and_keeps_it(self):
+        self.spaced_repo_under_home()
+        self.fix()
+        self.assertEqual(self.read_claude_md(), "@~/my\\ repo/claude/hard-rules.md\n")
+        self.assertEqual(self.diagnose()["hard_rules"], "ok")
+        self.fix()
+        self.assertEqual(self.read_claude_md(), "@~/my\\ repo/claude/hard-rules.md\n")
+
+    def test_a_raw_space_is_not_loaded_and_fix_escapes_it_in_place(self):
+        self.spaced_repo_under_home()
+        self.write_claude_md("# notes\n@~/my repo/claude/hard-rules.md\n")
+        self.assertEqual(self.diagnose()["hard_rules"], "unloadable")
+        self.fix()
+        self.assertEqual(self.read_claude_md(), "# notes\n@~/my\\ repo/claude/hard-rules.md\n")
+
+    def test_uninstall_removes_both_space_forms(self):
+        self.spaced_repo_under_home()
+        self.write_claude_md("# notes\n@~/my repo/claude/hard-rules.md\n@~/my\\ repo/claude/hard-rules.md\n")
+        doctor.uninstall(self.repo, self.home, self.state)
+        self.assertEqual(self.read_claude_md(), "# notes\n")
 
     def test_uninstall_removes_a_line_with_backslashes(self):
         self.write_claude_md("# my notes\n%s\n" % self.legacy_tilde_line())

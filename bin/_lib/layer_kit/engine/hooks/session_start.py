@@ -26,6 +26,7 @@ sys.path.insert(0, CLAUDE_DIR)
 
 import global_links  # noqa: E402
 import identity  # noqa: E402
+import maintenance  # noqa: E402
 
 MAINTENANCE_INTERVAL_SECONDS = 1800
 MAINTENANCE = os.path.join(CLAUDE_DIR, "maintenance.py")
@@ -122,7 +123,17 @@ def _maintenance_news(state_dir, warned):
             "after Claude Code updated to %s, some behaviour this setup relies on "
             "changed (live checks failed). Run claude/doctor.py." % live.get("version")
         ))
-    diverged = global_links.load_state(state_dir, PULL).get("status") == "diverged"
+    pull = global_links.load_state(state_dir, PULL)
+    days = maintenance.stale_days(pull)
+    if not days:
+        warned.pop("pull::stale", None)
+    elif "pull::stale" not in warned:
+        warned["pull::stale"] = True
+        lines.append(identity.say(CLAUDE_DIR,
+            "this machine has not been able to update the repo from its remote for %d days "
+            "(%s). Run claude/doctor.py." % (days, pull.get("detail") or "no reason recorded")
+        ))
+    diverged = pull.get("status") == "diverged"
     if not diverged:
         warned.pop("pull::diverged", None)
     elif "pull::diverged" not in warned:

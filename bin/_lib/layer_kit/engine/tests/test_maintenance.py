@@ -178,6 +178,122 @@ class LeavesItAlone(MaintenanceCase):
             failed = subprocess.CompletedProcess([], 128, "", stderr)
             self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
 
+    def test_the_detail_survives_a_translated_fatal_prefix(self):
+        """Git translates `fatal:`; its generic message then still ends the block before a blank line."""
+        samples = {
+            "unresolved ssh host": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "missing local remote": (
+                "fataal: '/srv/missing.git' lijkt geen git repository te zijn\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "fataal: '/srv/missing.git' lijkt geen git repository te zijn"),
+            "https failure": (
+                "fataal: geen toegang tot 'https://example.invalid/x.git/': host onbekend\n",
+                "fataal: geen toegang tot 'https://example.invalid/x.git/': host onbekend"),
+            "server banner with a blank line": (
+                "Welcome to example.invalid\n\nAuthorised use only.\n"
+                "git@example.invalid: Permission denied (publickey).\n"
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "git@example.invalid: Permission denied (publickey)."),
+            "generic message alone": (
+                "fataal: kon niet lezen van remote repository.\n\n"
+                "Controleer of je de juiste toegangsrechten hebt\nen of de repository bestaat.\n",
+                "fataal: kon niet lezen van remote repository."),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
+    def test_the_detail_with_git_s_real_translated_messages(self):
+        """Review of #102, on Linux: the German message is git 2.43's real output, with the
+        `Schwerwiegend: ` prefix current git source translates `fatal: ` to; the French prefix
+        has a no-break space before its colon. ssh's own `Warning:` is not translated."""
+        german_generic = ("Schwerwiegend: Konnte nicht vom Remote-Repository lesen.\n\n"
+                          "Bitte stellen Sie sicher, dass die korrekten Zugriffsrechte bestehen\n"
+                          "und das Repository existiert.\n")
+        samples = {
+            "ssh warning before the translated message": (
+                "Warning: Permanently added 'example.invalid' (ED25519) to the list of known hosts.\n" + german_generic,
+                "Schwerwiegend: Konnte nicht vom Remote-Repository lesen."),
+            "unresolved ssh host, German": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n" + german_generic,
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "unresolved ssh host, French": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fatal : impossible de lire le dépôt distant.\n\n"
+                "Veuillez vérifier que vous avez les droits d'accès\net que le dépôt existe.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
+    def run_at(self, moment):
+        return maintenance.run(
+            self.clone, self.skills_dir, self.state, claude_version=lambda: None,
+            run_live_checks=lambda: (True, "ok"), now=lambda: moment,
+        )
+
+    def pull_state(self):
+        return maintenance.global_links.load_state(self.state, maintenance.PULL)
+
+    def test_failing_pulls_remember_when_they_started_failing(self):
+        address = git(self.clone, "remote", "get-url", "origin")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+        self.run_at(1000.0)
+        self.run_at(2000.0)
+        self.assertEqual(self.pull_state()["failing_since"], 1000.0)
+        with open(os.path.join(self.clone, "skills", "_common", "alpha", "SKILL.md"), "a") as handle:
+            handle.write("local edit\n")
+        self.assertEqual(self.run_at(3000.0)["pull"], "skipped: local changes")
+        self.assertEqual(self.pull_state()["failing_since"], 1000.0)
+        git(self.clone, "checkout", "--", ".")
+        git(self.clone, "remote", "set-url", "origin", address)
+        self.assertEqual(self.run_at(4000.0)["pull"], "current")
+        self.assertIsNone(self.pull_state().get("failing_since"))
+
+    DAY = 86400.0
+    START = 1_000_000.0  # a clock reading; 0.0 would read as "never"
+
+    def remote_gone(self):
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+
+    def local_change(self, present):
+        path = os.path.join(self.clone, "skills", "_common", "alpha", "SKILL.md")
+        if present:
+            with open(path, "a") as handle:
+                handle.write("local edit\n")
+        else:
+            git(self.clone, "checkout", "--", ".")
+
+    def test_two_failures_with_weeks_off_between_them_are_not_stale(self):
+        """Review of #102: the machine was off between them, so nothing was failing."""
+        self.remote_gone()
+        self.run_at(self.START)
+        self.run_at(self.START + 20 * self.DAY)
+        self.assertIsNone(maintenance.stale_days(self.pull_state()))
+
+    def test_two_failures_with_only_skipped_runs_between_them_are_not_stale(self):
+        self.remote_gone()
+        self.run_at(self.START)
+        self.local_change(True)
+        for day in (5, 10, 15):
+            self.assertEqual(self.run_at(self.START + day * self.DAY)["pull"], "skipped: local changes")
+        self.local_change(False)
+        self.run_at(self.START + 20 * self.DAY)
+        self.assertIsNone(maintenance.stale_days(self.pull_state()))
+
+    def test_failures_every_few_days_for_two_weeks_are_stale(self):
+        self.remote_gone()
+        for day in (0, 5, 10, 15):
+            self.run_at(self.START + day * self.DAY)
+        self.assertEqual(maintenance.stale_days(self.pull_state()), 15)
+
     def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
