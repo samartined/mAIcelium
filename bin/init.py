@@ -356,6 +356,38 @@ def _create_smug_symlink(root):
 
 # ── Entry point ─────────────────────────────────────────────────────────────
 
+_HELP = """Usage: init.py [-h | --help]
+
+Initialize the mAIcelium workspace: create the directory tree, seed the symlinks
+from mesh/ into .cursor/, .claude/ and .agents/, write WORKSPACE.md,
+.claude/settings.json and repos/_registry.yaml when they are missing, and
+regenerate the workspace and Claude context files.
+
+init takes no arguments. It is idempotent: running it again is safe, and an
+existing settings.json and WORKSPACE.md are preserved.
+
+Options:
+  -h, --help   show this help and exit
+"""
+
+
+def _handle_args(argv):
+    """Handle command-line arguments; return an exit code, or None to proceed.
+
+    init takes no arguments, so anything other than --help / -h is refused
+    before the workspace is touched. Only the __main__ entry calls this:
+    init.main(root=...) never reads sys.argv.
+    """
+    args = list(argv[1:])
+    if not args:
+        return None
+    if args[0] in ("--help", "-h"):
+        print(_HELP)
+        return 0
+    sys.stderr.write(f"init.py: unexpected argument '{args[0]}'\n\n{_HELP}")
+    return 2
+
+
 def main(root=None):
     """Initialize the workspace at root (defaults to resolve_root())."""
     if root is None:
@@ -403,4 +435,5 @@ def main(root=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _rc = _handle_args(sys.argv)
+    sys.exit(main() if _rc is None else _rc)

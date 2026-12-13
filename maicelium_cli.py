@@ -47,7 +47,7 @@ VERBS = {
     "separate-git": {
         "rel_path": "bin/separate_git.py",
         "aliases": ["separate_git", "git-separate"],
-        "summary": "Separate a project's git history",
+        "summary": "Move the workspace's .git to a sibling backup directory",
     },
     "add-mcp": {
         "rel_path": "bin/add_mcp_source.py",

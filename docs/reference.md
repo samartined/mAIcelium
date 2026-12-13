@@ -52,7 +52,7 @@ verbatim to the target script — `mai sync --check-only`, `mai sync --help`, an
 | `add` | `add-project`, `add_project` | `bin/add_project.py` | Add a project symlink (exact-name bin/ writer, not fuzzy) |
 | `remove` | `rm`, `remove-project`, `remove_project` | `bin/remove_project.py` | Remove a project symlink |
 | `sync` | `sync-symlinks`, `sync_symlinks` | `bin/sync_symlinks.py` | Sync workspace symlinks (check/fix drift) |
-| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Separate a project's git history |
+| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Move the workspace's .git to a sibling backup directory |
 | `add-mcp` | `add-mcp-source`, `add_mcp_source` | `bin/add_mcp_source.py` | Mount an external MCP definitions directory |
 | `remove-mcp` | `remove-mcp-source`, `remove_mcp_source` | `bin/remove_mcp_source.py` | Unmount the current MCP source |
 | `add-layer` | `add-mesh-layer`, `add_mesh_layer` | `bin/add_mesh_layer.py` | Add a mesh layer |
@@ -388,6 +388,8 @@ These commands can be used in IDEs that support agent commands (e.g., Claude Cod
 | `/workspace_status` | Show active projects, skills, rules, and symlink status | — | `mesh/commands/workspace_status.md` |
 | `/project_health` | Diagnostic health check across all linked projects | — | `mesh/commands/project_health.md` |
 | `/git_backup [message]` | Stage, commit, and push workspace changes | — | `mesh/commands/git_backup.md` |
+| `/add_mcp_source <path>` | Register an external directory as the MCP definitions source | — | `mesh/commands/add_mcp_source.md` |
+| `/remove_mcp_source` | Unmount the registered MCP source (the external directory is untouched) | — | `mesh/commands/remove_mcp_source.md` |
 
 For Claude Code, these commands are wired through `.claude/commands/*.yaml` files that point to the definitions in `mesh/commands/`.
 

@@ -544,3 +544,52 @@ def test_init_claude_skills_never_writes_to_home(tmp_path, monkeypatch):
 
     assert (root / ".claude" / "skills" / "planning").is_symlink()
     assert not (fake_home / ".claude" / "skills").exists()
+
+
+# ── Command-line arguments (the __main__ entry only) ────────────────────────
+
+
+def _run_init_script(root, *args):
+    """Run bin/init.py as a subprocess against an empty root; HOME is isolated."""
+    import subprocess
+
+    env = os.environ.copy()
+    env["MAICELIUM_ROOT"] = str(root)
+    return subprocess.run(
+        [sys.executable, os.path.join(_BIN_DIR, "init.py"), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_init_help_prints_usage_and_touches_nothing(tmp_path, flag):
+    """`init.py --help` documents the command and must not initialise anything."""
+    root = tmp_path / "ws"
+    root.mkdir()
+
+    result = _run_init_script(root, flag)
+
+    assert result.returncode == 0, result.stderr
+    assert "Usage:" in result.stdout
+    assert "idempotent" in result.stdout.lower()
+    assert "no arguments" in result.stdout.lower()
+    assert list(root.iterdir()) == [], "init --help must not create anything"
+    assert "Initializing mAIcelium" not in result.stdout
+
+
+def test_init_unknown_argument_exits_2_and_touches_nothing(tmp_path):
+    """init takes no arguments: an unexpected one must never run it."""
+    root = tmp_path / "ws"
+    root.mkdir()
+
+    result = _run_init_script(root, "--bogus")
+
+    assert result.returncode == 2
+    assert "Usage:" in result.stderr
+    assert result.stdout == ""
+    assert list(root.iterdir()) == [], "init --bogus must not create anything"

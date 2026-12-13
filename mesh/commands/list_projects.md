@@ -12,7 +12,7 @@ Show all projects currently linked into the workspace.
 Run this command:
 
 ```bash
-cd $WORKSPACE_ROOT && python3 mesh/commands/scripts/list_projects.py
+cd $WORKSPACE_ROOT && bin/py.sh mesh/commands/scripts/list_projects.py
 ```
 
 Then output the script's response **verbatim** as your only reply. No extra text.

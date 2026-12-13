@@ -1,0 +1,5 @@
+name: add_mcp_source
+description: Register an external directory as the MCP definitions source
+prompt: |
+  Read the instructions in ./mesh/commands/add_mcp_source.md and execute them.
+  User arguments: $ARGUMENTS

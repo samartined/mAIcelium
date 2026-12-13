@@ -408,6 +408,59 @@ def test_remove_cleans_agents_projects_tree(tmp_path, monkeypatch):
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# --help on the project scripts (exit 0, usage on stdout, nothing changed)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _run_script(script, root, *args):
+    env = os.environ.copy()
+    env["MAICELIUM_ROOT"] = str(root)
+    return subprocess.run(
+        [sys.executable, os.path.join(_REPO_ROOT, "bin", script), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=30,
+    )
+
+
+def _snapshot(root):
+    return sorted(
+        os.path.relpath(os.path.join(d, n), str(root))
+        for d, dirs, files in os.walk(str(root))
+        for n in dirs + files
+    )
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_add_project_help_prints_usage_and_changes_nothing(tmp_path, flag):
+    ws = _bootstrap_workspace(tmp_path)
+    before = _snapshot(ws)
+
+    result = _run_script("add_project.py", ws, flag)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Usage: add_project.py" in result.stdout
+    assert "Unknown flag" not in result.stdout
+    assert _snapshot(ws) == before
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_remove_project_help_prints_usage_and_changes_nothing(tmp_path, flag):
+    ws = _bootstrap_workspace(tmp_path)
+    before = _snapshot(ws)
+
+    result = _run_script("remove_project.py", ws, flag)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Usage: remove_project.py" in result.stdout
+    assert "Invalid project name" not in result.stdout
+    assert _snapshot(ws) == before
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # separate_git (smoke test only)
 # ────────────────────────────────────────────────────────────────────────────
 

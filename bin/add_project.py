@@ -42,6 +42,19 @@ _USAGE = (
     "<path> <name>"
 )
 
+_HELP = _USAGE + """
+
+Link a project repo into the workspace as projects/<name>.
+
+Options:
+  --code-only    link the project without importing its rules and skills
+  --path <path>  the project directory (instead of a positional)
+  --name <name>  the project name (instead of a positional)
+  -h, --help     show this help and exit
+
+The <path> and <name> positionals may be given in either order.
+"""
+
 
 def _parse_args(argv):
     """Tokenize CLI args into (code_only, positionals, name_flag, path_flag).
@@ -58,7 +71,10 @@ def _parse_args(argv):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--code-only":
+        if a in ("--help", "-h"):
+            print(_HELP)
+            sys.exit(0)
+        elif a == "--code-only":
             code_only = True
             i += 1
         elif a in ("--name", "--path"):
