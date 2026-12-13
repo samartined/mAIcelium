@@ -6,12 +6,13 @@ Run: python3 claude/tests/test_live_platform.py
 Why this file exists: skills and hooks reach every session through personal symlinks
 and a hooks-only plugin, and that design is only correct while Claude Code keeps a few
 behaviours: a personal and a project skill with the same `name:` load once, a plugin
-linked under ~/.claude/skills/ loads in place and runs its hooks, and a broken personal
+linked under the personal skills folder ($CLAUDE_CONFIG_DIR/skills, default
+~/.claude/skills) loads in place and runs its hooks, and a broken personal
 link hides nothing. Those behaviours are not ours, so they are pinned here against the
 real CLI. Each run starts two short headless sessions on the cheapest model, saves no
 session to disk, and removes every probe it created, whatever happens.
 
-The probes live under ~/.claude/skills/ for a few seconds, with names that start with
+The probes live in the personal skills folder for a few seconds, with names that start with
 `probe-<random>`. Other sessions running at that moment may see them briefly.
 """
 
@@ -24,7 +25,7 @@ import tempfile
 import textwrap
 import unittest
 
-PERSONAL_SKILLS = os.path.expanduser("~/.claude/skills")
+PERSONAL_SKILLS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "skills")
 SESSION_TIMEOUT_SECONDS = 240
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -44,7 +45,7 @@ def run_headless_session(cwd):
     environment = dict(os.environ, SKILLS_REPO_NESTED="1")
     completed = subprocess.run(
         command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
-        capture_output=True, text=True, timeout=SESSION_TIMEOUT_SECONDS,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SESSION_TIMEOUT_SECONDS,
     )
     lines = completed.stdout.splitlines()
     for line in lines:
@@ -171,6 +172,7 @@ class LinkedPlugin(unittest.TestCase):
             plugin = os.path.join(probe.root, "plugin")
             os.makedirs(os.path.join(plugin, ".claude-plugin"))
             os.makedirs(os.path.join(plugin, "hooks"))
+            cls.plugin_dir = plugin
             cls.plugin_name = probe.name("plugin")
             with open(os.path.join(plugin, ".claude-plugin", "plugin.json"), "w") as handle:
                 json.dump({"name": cls.plugin_name, "version": "0.0.1"}, handle)
@@ -196,7 +198,10 @@ class LinkedPlugin(unittest.TestCase):
                         print(json.dumps({"systemMessage": %r}))
                     """) % (cls.marker, late_link, probe.source("l6"), late_link, cls.system_text))
             os.chmod(mark, 0o755)
-            command = "${CLAUDE_PLUGIN_ROOT}/hooks/mark.py"
+            # Through the engine's launcher, not the shebang: on Windows the shebang's
+            # python3 is the Microsoft Store stub (#89).
+            shutil.copy(os.path.join(REPO, "claude", "hooks", "py.sh"), os.path.join(plugin, "hooks", "py.sh"))
+            command = 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/mark.py"'
             hooks = {"hooks": {
                 "SessionStart": [{"hooks": [{"type": "command", "command": command + " SessionStart"}]}],
                 "UserPromptSubmit": [{"hooks": [{"type": "command", "command": command + " UserPromptSubmit"}]}],
@@ -226,7 +231,11 @@ class LinkedPlugin(unittest.TestCase):
     def test_l4_its_hooks_run_with_the_link_as_plugin_root(self):
         events = {run["event"] for run in self.runs}
         self.assertEqual(events, {"SessionStart", "UserPromptSubmit"})
-        self.assertEqual({run["plugin_root"] for run in self.runs}, {self.plugin_link})
+        for root in {run["plugin_root"] for run in self.runs}:
+            with self.subTest(root=root):
+                self.assertEqual(os.path.basename(root), os.path.basename(self.plugin_link))
+                self.assertNotEqual(root, os.path.realpath(root), "the root is the link, not its target")
+                self.assertEqual(os.path.realpath(root), os.path.realpath(self.plugin_dir))
 
     def test_l5_a_plugin_without_skills_adds_none(self):
         self.assertEqual([skill for skill in self.skills if skill.startswith(self.plugin_name + ":")], [])
@@ -250,7 +259,7 @@ def repo_skill_names():
 def checkouts_of_this_repo():
     common = subprocess.run(
         ["git", "-C", REPO, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     ).stdout.strip()
     return {os.path.realpath(REPO), os.path.realpath(os.path.dirname(common))}
 
@@ -280,7 +289,7 @@ class PluginManifest(unittest.TestCase):
     def test_the_official_validator_accepts_the_plugin(self):
         completed = subprocess.run(
             ["claude", "plugin", "validate", os.path.join(REPO, "claude")],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=SESSION_TIMEOUT_SECONDS,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=SESSION_TIMEOUT_SECONDS,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout[-1500:])
         self.assertIn("Validation passed", completed.stdout)

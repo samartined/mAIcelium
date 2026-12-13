@@ -12,7 +12,6 @@ import json
 import multiprocessing
 import os
 import shutil
-import stat
 import sys
 import tempfile
 import unittest
@@ -44,7 +43,7 @@ class EngineCase(unittest.TestCase):
         os.makedirs(os.path.join(self.repo, "skills", "_common", "alpha", "references"))
 
     def folder(self, relative):
-        return os.path.join(self.repo, "skills", relative)
+        return os.path.normpath(os.path.join(self.repo, "skills", relative))
 
     def link(self, name):
         return os.path.join(self.skills_dir, name)
@@ -54,7 +53,7 @@ class EngineCase(unittest.TestCase):
 
     def linked(self):
         return {
-            name: os.readlink(self.link(name))
+            name: global_links.read_link(self.link(name))
             for name in os.listdir(self.skills_dir)
             if os.path.islink(self.link(name))
         }
@@ -118,7 +117,7 @@ class Sync(EngineCase):
         os.makedirs(elsewhere)
         os.symlink(elsewhere, self.link("alpha"))
         report = self.sync()
-        self.assertEqual(os.readlink(self.link("alpha")), elsewhere)
+        self.assertEqual(global_links.read_link(self.link("alpha")), elsewhere)
         self.assertEqual(report["conflicts"], ["alpha"])
 
     def test_never_touches_a_real_folder_with_the_same_name(self):
@@ -135,7 +134,7 @@ class Sync(EngineCase):
         report = self.sync()
         self.assertEqual(report["removed"], ["alpha"])
         self.assertTrue(os.path.isdir(os.path.join(self.skills_dir, "synced", "org")))
-        self.assertEqual(os.readlink(self.link("plugin-link")), self.root)
+        self.assertEqual(global_links.read_link(self.link("plugin-link")), self.root)
 
     def test_a_link_retargeted_by_hand_is_no_longer_ours(self):
         self.sync()
@@ -145,7 +144,7 @@ class Sync(EngineCase):
         os.symlink(elsewhere, self.link("leaf"))
         shutil.rmtree(self.folder("_domains/plain/leaf"))
         self.sync()
-        self.assertEqual(os.readlink(self.link("leaf")), elsewhere)
+        self.assertEqual(global_links.read_link(self.link("leaf")), elsewhere)
 
     def test_a_dangling_link_of_ours_is_removed(self):
         self.sync()
@@ -155,8 +154,13 @@ class Sync(EngineCase):
         self.assertFalse(os.path.lexists(self.link("alpha")))
 
     def test_errors_are_reported_not_raised(self):
-        os.chmod(self.skills_dir, stat.S_IRUSR | stat.S_IXUSR)
-        self.addCleanup(os.chmod, self.skills_dir, stat.S_IRWXU)
+        # A file where the links folder should be: an OSError on every OS, also for
+        # root, whom a read-only folder would not stop.
+        if os.path.isdir(self.skills_dir):
+            shutil.rmtree(self.skills_dir)
+        os.makedirs(os.path.dirname(self.skills_dir), exist_ok=True)
+        with open(self.skills_dir, "w") as handle:
+            handle.write("not a folder\n")
         report = self.sync()
         self.assertTrue(report["errors"])
 

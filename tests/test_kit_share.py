@@ -14,10 +14,6 @@ import pytest
 
 from _lib.layer_kit import generator
 
-# The engine needs fcntl and symlinks, so the tests that run it exist only on Linux and
-# macOS. They are left undefined elsewhere rather than skipped: CI allows no skipped test.
-ENGINE_RUNS_HERE = os.name == "posix"
-
 
 def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
@@ -114,6 +110,15 @@ def test_a_skill_brings_its_hook_its_test_and_its_wiring(tmp_path, source):
     assert wired(destination) == {"session-start", "guard"}
 
 
+def test_shared_hooks_start_python_through_the_launcher(tmp_path, source):
+    """The source's wiring calls bare python3 (the form before #89); the copy must not."""
+    destination, _ = create(tmp_path, source, "_domains/ops/guarded")
+    wiring = json.load(open(os.path.join(destination, "claude/hooks/hooks.json")))
+    found = [hook["command"] for groups in wiring["hooks"].values() for group in groups for hook in group["hooks"]]
+    assert 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" guard' in found
+    assert not [command for command in found if command.startswith("python3 ")]
+
+
 def test_a_hook_brings_the_rules_it_reads_and_no_other(tmp_path, source):
     destination, _ = create(tmp_path, source, "_domains/ops/guarded")
     assert os.listdir(os.path.join(destination, "rules/_domains/ops")) == ["guard-rule.mdc"]
@@ -171,12 +176,11 @@ def test_a_folder_that_is_not_a_skill_is_refused(tmp_path, source):
         create(tmp_path, source, "_domains/ops")
 
 
-if ENGINE_RUNS_HERE:
-    def test_the_new_repo_keeps_its_invariants(tmp_path, source):
-        destination, _ = create(tmp_path, source, "_domains/ops/combo", "_domains/ops/guarded")
-        completed = subprocess.run([sys.executable, os.path.join(destination, "claude/tests/test_repo_invariants.py")],
-                                   capture_output=True, text=True)
-        assert completed.returncode == 0, completed.stdout + completed.stderr
+def test_the_new_repo_keeps_its_invariants(tmp_path, source):
+    destination, _ = create(tmp_path, source, "_domains/ops/combo", "_domains/ops/guarded")
+    completed = subprocess.run([sys.executable, os.path.join(destination, "claude/tests/test_repo_invariants.py")],
+                               capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def share(tmp_path, source, only=(), allow=()):
