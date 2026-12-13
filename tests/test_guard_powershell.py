@@ -97,6 +97,43 @@ def test_a_quoted_at_sign_does_not_open_a_here_string(tmp_path, command):
     assert _powershell(command, tmp_path) == "deny"
 
 
+def test_a_backtick_escaped_quote_does_not_hide_the_redirection(tmp_path):
+    """`" is an escaped quote inside a PowerShell string; read as a POSIX
+    shell it unbalances the quotes and the line used to be skipped."""
+    assert _powershell('echo "a`"b" > .env', tmp_path) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A backtick is literal inside single quotes: the string still ends.
+        "echo 'a`' > .env",
+        # `. is the character . itself, so `.env is .env.
+        "echo K=v > `.env",
+        # An apostrophe inside double quotes does not open a single-quoted string.
+        "echo \"it's a`\"b\" > .env",
+        # A here-string body with an odd quote does not flip the reading after it.
+        "$t = @'\nit's\n'@\necho \"a`\"b\" > .env",
+        # An escaped quote before @\" inside a string is not a here-string opener.
+        "$x = \"`\"@\"\necho K=v > .env",
+    ],
+)
+def test_backticks_quotes_and_here_strings_are_read_in_one_pass(tmp_path, command):
+    assert _powershell(command, tmp_path) == "deny"
+
+
+def test_normalise_is_linear_on_an_unterminated_string_of_escaped_quotes():
+    import time
+
+    sys.path.insert(0, os.path.join(REPO_ROOT, "bin", "hooks"))
+    import _powershell
+
+    for cmd in ['"' + "`\"" * 20000 + "\n@'", '@"x"' * 20000, "@'" * 20000]:
+        start = time.perf_counter()
+        _powershell.normalise(cmd)
+        assert time.perf_counter() - start < 1.0
+
+
 @pytest.mark.parametrize("command", ["echo K=v > sub\\.env", "ECHO K=v > .env"])
 def test_cursor_shell_is_not_rewritten_as_powershell(tmp_path, command):
     payload = {"tool_name": "Shell", "tool_input": {"command": command}, "cwd": str(tmp_path)}

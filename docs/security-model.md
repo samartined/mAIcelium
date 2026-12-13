@@ -238,13 +238,19 @@ Code's permission prompt.
 
 ### PowerShell
 
-On Windows, Claude Code also has a `PowerShell` tool. It sends its command in
+Claude Code also has a `PowerShell` tool. On Windows it is on by default for
+claude.ai and Console accounts; on Linux, macOS and WSL it is opt-in
+(`CLAUDE_CODE_USE_POWERSHELL_TOOL=1`, with `pwsh` 7 or later on `PATH`). See
+Claude Code's tools reference. It sends its command in
 `tool_input.command` like Bash, and the matcher `Bash|Shell|PowerShell` sends it
 to `guard_bash` (#117). For that tool only, the command is first rewritten by
 `bin/hooks/_powershell.py` so the POSIX-shaped rules read it as PowerShell runs it:
 
+- one left-to-right pass reads the quotes as PowerShell does: inside single
+  quotes a backtick is literal; elsewhere it escapes the next character
+  (`` `.env `` is `.env`, and `` `" `` inside a string does not end it), and at
+  the end of a line it joins the next line;
 - here-string bodies (`@'…'@`, `@"…"@`) are data, like heredoc bodies;
-- a backtick at the end of a line joins the next line;
 - a backslash is a path separator, not an escape (`sub\.env` is `sub/.env`);
 - command names are read in lower case (`ECHO` is `echo`).
 
