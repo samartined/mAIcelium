@@ -557,6 +557,17 @@ def check_names(lexical, real, ws_root):
 # ---------------------------------------------------------------------------
 
 
+def _is_rooted(path):
+    """os.path.isabs, plus a Windows path that starts with one slash.
+
+    Python 3.13 stopped calling "/x" absolute on Windows. It is still an
+    explicit path on the current drive, so it goes on to the perimeter check
+    as on older versions. A copy of bin/_lib/workspace.py's, so the guard
+    imports nothing from bin/_lib.
+    """
+    return os.path.isabs(path) or (os.name == "nt" and path.startswith(("/", "\\")))
+
+
 def decide(tool_name, tool_input, payload, ws_root):
     if not isinstance(tool_input, dict):
         return deny("Blocked: hook input has no tool_input object. This is a guard input error; retry the tool call.", PERIMETER)
@@ -572,7 +583,7 @@ def decide(tool_name, tool_input, payload, ws_root):
         path.encode("utf-8")
     except UnicodeEncodeError:
         return deny("Blocked: file path is not valid Unicode (lone surrogate).", PERIMETER)
-    if not os.path.isabs(path):
+    if not _is_rooted(path):
         return deny(f"Blocked: file path '{path}' is not absolute.", PERIMETER)
 
     lexical = os.path.abspath(path)
