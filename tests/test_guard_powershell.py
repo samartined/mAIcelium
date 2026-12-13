@@ -1,0 +1,89 @@
+"""guard_bash on Claude Code's PowerShell tool (#117).
+
+The PowerShell tool sends its command in ``tool_input.command`` like Bash, so
+the same guard runs on it once the matcher names it. Before the rules run, the
+command text is normalised for what PowerShell writes differently: backslash
+paths, backtick line continuations, here-strings and command names in any case.
+"""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin"))
+
+import init  # noqa: E402
+from test_hooks import GUARD_BASH, REPO_ROOT, _decision, _run_hook  # noqa: E402
+
+
+def _matchers(settings):
+    return [e["matcher"].split("|") for e in settings["hooks"]["PreToolUse"]]
+
+
+def _bash_matcher(settings):
+    return next(m for m in _matchers(settings) if "Bash" in m)
+
+
+def _powershell(command, ws):
+    payload = {
+        "tool_name": "PowerShell",
+        "tool_input": {"command": command},
+        "cwd": str(ws),
+    }
+    return _decision(_run_hook(GUARD_BASH, payload, env={"MAICELIUM_ROOT": str(ws)}))
+
+
+def test_workspace_settings_send_the_powershell_tool_to_guard_bash():
+    with open(os.path.join(REPO_ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
+        matcher = _bash_matcher(json.load(f))
+    assert {"Bash", "Shell", "PowerShell"} <= set(matcher)
+
+
+def test_init_template_sends_the_powershell_tool_to_guard_bash():
+    matcher = _bash_matcher(json.loads(init._SETTINGS_JSON))
+    assert {"Bash", "Shell", "PowerShell"} <= set(matcher)
+
+
+@pytest.mark.parametrize(
+    "command,decision",
+    [
+        ("echo K=v > .env", "deny"),
+        ("git push -f origin main", "deny"),
+        ("Get-ChildItem", None),
+    ],
+)
+def test_guard_bash_reads_a_powershell_payload(tmp_path, command, decision):
+    assert _powershell(command, tmp_path) == decision
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A backslash is a path separator, not an escape: sub\.env is sub/.env.
+        "echo K=v > sub\\.env",
+        # A backtick at the end of a line continues the command.
+        "echo K=v `\n> .env",
+        # Command names are case-insensitive: ECHO is echo, so agent content.
+        "ECHO K=v > .env",
+    ],
+)
+def test_powershell_forms_of_an_agent_write_to_env_are_denied(tmp_path, command):
+    assert _powershell(command, tmp_path) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "$t = @'\nrm -rf /\n'@\n$t | Out-Null",
+        '$t = @"\nK=v > .env\n"@\n$t | Out-Null',
+    ],
+)
+def test_powershell_here_string_bodies_are_data(tmp_path, command):
+    assert _powershell(command, tmp_path) is None
+
+
+def test_bash_keeps_reading_a_backslash_as_an_escape(tmp_path):
+    payload = {"tool_name": "Bash", "tool_input": {"command": "echo K=v > sub\\.env"}, "cwd": str(tmp_path)}
+    assert _decision(_run_hook(GUARD_BASH, payload, env={"MAICELIUM_ROOT": str(tmp_path)})) is None

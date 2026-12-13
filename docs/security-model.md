@@ -4,7 +4,8 @@ How mAIcelium's PreToolUse hooks decide what an agent may write, and what they
 deliberately leave to other layers.
 
 The two hooks are `bin/hooks/guard_write.py` (Write, Edit, MultiEdit,
-NotebookEdit) and `bin/hooks/guard_bash.py` (Bash). Both delegate file decisions
+NotebookEdit) and `bin/hooks/guard_bash.py` (Bash, Cursor's `Shell` and Claude
+Code's `PowerShell`). Both delegate file decisions
 to one shared, standard-library-only module, `bin/hooks/_policy.py`.
 
 ## Threat model
@@ -234,6 +235,24 @@ that `Write` works on mounted repos, and its use is being measured.
 
 `Bash(ln:*)` and `Bash(rm:*)` are not pre-approved, so they go through Claude
 Code's permission prompt.
+
+### PowerShell
+
+On Windows, Claude Code also has a `PowerShell` tool. It sends its command in
+`tool_input.command` like Bash, and the matcher `Bash|Shell|PowerShell` sends it
+to `guard_bash` (#117). For that tool only, the command is first rewritten by
+`bin/hooks/_powershell.py` so the POSIX-shaped rules read it as PowerShell runs it:
+
+- here-string bodies (`@'…'@`, `@"…"@`) are data, like heredoc bodies;
+- a backtick at the end of a line joins the next line;
+- a backslash is a path separator, not an escape (`sub\.env` is `sub/.env`);
+- command names are read in lower case (`ECHO` is `echo`).
+
+The same rules then apply: redirections, `tee`, force push, `rm -rf` and the
+rest. PowerShell's own forms are not read yet: `Set-Content`, `Out-File`,
+`Remove-Item -Recurse`, `New-Item -ItemType SymbolicLink`, `Copy-Item`,
+`[IO.File]::WriteAllText`, a nested `powershell -c` or `cmd /c`, and `$env:`
+variables in a target. Cursor's `Shell` tool on Windows was not tested.
 
 ## Other security models on the same machine
 
