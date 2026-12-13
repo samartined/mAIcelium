@@ -36,7 +36,7 @@ This gives you the workspace structure with all the scripts, rules, and skills a
 pip install -e .
 
 # Verify
-mai --version   # prints e.g. "mai 0.5.8"
+mai --version   # prints e.g. "mai 0.5.9"
 mai --help      # lists all 13 verbs with aliases
 
 # Check which projects are active
