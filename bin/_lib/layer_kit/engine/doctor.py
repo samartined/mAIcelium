@@ -101,7 +101,7 @@ def format_report(diagnosis):
 
 
 HARD_RULES_HINTS = {
-    "unloadable": " (its path has \\, which Claude Code does not load; --fix rewrites it)",
+    "unloadable": " (its path has a \\ or a raw space, which Claude Code does not load; --fix rewrites it)",
     "duplicated": " (imported more than once; --fix keeps one)",
 }
 NO_SYMLINK_PRIVILEGE = (
@@ -273,17 +273,18 @@ def _read_lines(path):
 
 
 def render_import(target, home, separator=os.sep):
-    """The import line for `target`: from `~` when it is under `home`, and always with `/`.
-    Claude Code keeps a line whose path has `\\` as plain text, so it must never carry one."""
+    """The import line for `target`: from `~` when it is under `home`, always with `/`, and
+    each space escaped as `\\ `. Claude Code keeps a path with any other `\\` as plain text
+    and ends a path at a raw space, so neither may reach the line."""
     if target.startswith(home + separator):
         target = "~" + target[len(home):]
-    return "@" + target.replace(separator, "/")
+    return "@" + target.replace(separator, "/").replace(" ", "\\ ")
 
 
 def _imports_hard_rules(line, repo_root, home):
     """True when `line` is an `@` import of this repo's hard rules in any form the doctor ever
     wrote: `\\` read as `/` and `~` as `home`. Whether Claude Code loads it is `_loads`."""
-    text = line.strip().replace("\\", "/")
+    text = line.strip().replace("\\ ", " ").replace("\\", "/")
     if not text.startswith("@"):
         return False
     target = text[1:]
@@ -293,7 +294,9 @@ def _imports_hard_rules(line, repo_root, home):
 
 
 def _loads(line):
-    return "\\" not in line
+    """A space escaped as `\\ ` is the one backslash that loads; any other, or a raw space, does not."""
+    rest = line.strip().replace("\\ ", "")
+    return "\\" not in rest and " " not in rest
 
 
 def _hard_rules_import_lines(repo_root, home):
