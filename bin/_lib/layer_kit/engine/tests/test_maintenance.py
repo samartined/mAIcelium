@@ -178,6 +178,7 @@ class LeavesItAlone(MaintenanceCase):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
         self.run_maintenance()
+        self.assertTrue(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
         git(self.clone, "remote", "set-url", "origin", address)
         self.assertEqual(self.run_maintenance()["pull"], "current")
         self.assertIsNone(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
