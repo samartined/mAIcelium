@@ -252,16 +252,55 @@ to `guard_bash` (#117). For that tool only, the command is first rewritten by
   the end of a line it joins the next line;
 - here-string bodies (`@'…'@`, `@"…"@`) are data, like heredoc bodies;
 - a backslash is a path separator, not an escape (`sub\.env` is `sub/.env`);
-- command names are read in lower case (`ECHO` is `echo`).
+- command names are read in lower case (`ECHO` is `echo`), and `Write-Output`
+  (alias `write`) is read as `echo`;
+- a quoted string where a statement starts is a value PowerShell prints, so it
+  is read as `echo '…'` (`'K=v' > .env` is agent content, like `echo`); after a
+  lone `&` it is a command to run and is left alone;
+- `$env:USERPROFILE`, `$env:HOME` and `$home` are read as `$HOME`.
 
 The same rules then apply: redirections, `tee`, force push, `rm -rf` and the
-rest. PowerShell's own forms are not read yet: `Set-Content`, `Out-File`,
-`Remove-Item -Recurse`, `New-Item -ItemType SymbolicLink`, `Copy-Item`,
-`[IO.File]::WriteAllText`, a nested `powershell -c` or `cmd /c`, and `$env:`
-variables in a target. A here-string or a quoted literal redirected to a
-protected name (`@'…'@ > .env`, `'K=v' > .env`) is read as program output, so it
-asks where Bash's `cat <<EOF > .env` denies. Cursor's `Shell` tool on Windows
-was not tested.
+rest. On top of them, `_powershell.stage_reading` reads PowerShell's own
+cmdlets, with PowerShell 7's parameter names, positions, aliases and prefixes
+(`-Lit`, `-Path:x`), and `guard_bash` decides on what it names:
+
+- **writes**: the targets of `Set-Content`, `Add-Content` (`ac`), `Out-File`,
+  `Tee-Object` (`tee`) and `New-Item` of a file go through the write policy
+  like a redirection. The content is the agent's when the command carries it
+  (`-Value`, `-InputObject`, the value position) or the previous stage is
+  agent content; otherwise it is program output, an ask on a protected name;
+- **mounts**: `New-Item -ItemType SymbolicLink`, `Junction` or `HardLink` into
+  `projects/` or `mesh/` is denied, like `ln`;
+- **guard files**: those cmdlets and `Copy-Item`, `Move-Item`, `Rename-Item`,
+  `Remove-Item` and `Clear-Content`, with their aliases, are denied on a guard
+  file, like the POSIX write verbs;
+- **recursive delete**: `Remove-Item -Recurse` (and its aliases) on a drive root,
+  `C:\Windows` and below, `C:\Users` or a user folder directly under it, home,
+  `.`, `..`, `*` or a POSIX protected root is blocked. Deeper paths under
+  `C:\Users` are not, because a Windows workspace lives there.
+
+A cmdlet or alias counts only where a command starts: at the start of a
+stage, after `$x =`, `&` or `.`, and right after a `{` (`% { rm -r … }`), so
+`rg Remove-Item file` and `git rm -r .` are not `Remove-Item`. Common
+parameters that take a value (`-ErrorAction`, `-ea`, `-OutVariable`, …) are
+known, so they do not shift the positional ones. `sc` is read as `Set-Content`,
+as in Windows PowerShell 5.1; in PowerShell 7 it is `sc.exe`, and reading it as
+`Set-Content` there can only be stricter.
+
+Not read:
+- other writers: `Export-Csv`, `Invoke-WebRequest -OutFile`, `[IO.File]::WriteAllText`
+  and other .NET calls, and `Copy-Item` or `Move-Item` onto a protected name
+  such as `.env` (only guard files are checked for them);
+- a nested `powershell -c` or `cmd /c`, and wrappers such as `gsudo` or
+  `Start-Process` in front of a cmdlet;
+- variables other than home in a target, and a list of paths (`a,b`);
+- a recursive `Remove-Item` on a folder under home (`~/x`), which Bash's
+  `rm -rf ~/x` blocks;
+- `Remove-Item` without `-Recurse`: PowerShell asks before it removes a folder
+  with content, with `-Force` or `-Confirm:$false` too (checked on
+  PowerShell 7.6), and a non-interactive session fails there.
+
+Cursor's `Shell` tool on Windows was not tested.
 
 ## Other security models on the same machine
 

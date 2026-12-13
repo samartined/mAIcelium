@@ -7,7 +7,9 @@ This hook is a *speed-bump*, not a security boundary. It performs regex
 matching over the raw command string as Claude Code passes it to Bash.
 A command from Claude Code's PowerShell tool is first rewritten by
 ``_powershell.normalise`` (here-strings, backtick continuations, backslash
-paths, command-name case); PowerShell's own cmdlets are not read (#117).
+paths, command-name case), and its cmdlets (Set-Content, Out-File, New-Item,
+a recursive Remove-Item, ...) are read by ``_powershell.stage_reading`` and
+decided on below, under "A shell dialect's own forms" (#117).
 
 It is INHERENTLY BYPASSABLE because:
   - Shell expansion happens after this check (environment variables, command
@@ -668,7 +670,7 @@ def _command_decisions(code, cwd, ws_root, policy):
     return out
 
 
-def structural_decisions(code, payload, ws_root, policy):
+def structural_decisions(code, payload, ws_root, policy, dialect=None):
     """Decisions for where *code* (heredoc bodies already removed) writes."""
     cwd = _payload_cwd(payload)
     out = _command_decisions(code, cwd, ws_root, policy)
@@ -679,7 +681,81 @@ def structural_decisions(code, payload, ws_root, policy):
             out.append(policy.deny(_guard_message(tok)))
         else:
             out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
+    if dialect is not None:
+        out.extend(_dialect_decisions(code, cwd, payload, ws_root, policy, dialect))
     return out
+
+
+# ---------------------------------------------------------------------------
+# A shell dialect's own forms (PowerShell cmdlets, #117)
+# ---------------------------------------------------------------------------
+# The dialect module reads each stage's words and names what the stage writes,
+# links or removes; the decisions below are the same as for the POSIX forms.
+# They only add to the list that ``policy.strictest`` reduces, so they can only
+# tighten what the rules above decided.
+
+_LINK_MOUNT_MESSAGE = (
+    "Blocked: a link (New-Item -ItemType SymbolicLink, Junction or HardLink) into "
+    "projects/ or mesh/. Those folders hold the mounts mAIcelium manages. Mount "
+    "repos with `mai add <name> <path>`, layers with `mai add-layer <name> <path>` "
+    "and MCP sources with `mai add-mcp <path>`."
+)
+
+
+def _dialect_readings(code, dialect):
+    """Yield (reading, previous stage's agent flag) for every stage of *code*."""
+    for stages in _stages(code):
+        previous_agent = False
+        for st in stages:
+            yield dialect.stage_reading([st.cmd] + st.args), previous_agent
+            previous_agent = st.agent
+
+
+def _dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy):
+    out = []
+    for tok in reading.links:
+        dest = _resolve(tok, cwd)
+        if dest and _is_mount_folder_target(dest, ws_root, policy):
+            out.append(policy.deny(_LINK_MOUNT_MESSAGE))
+    for tok in reading.operands + reading.writes:
+        path = _resolve(tok, cwd)
+        if path and policy.is_guard_target(path, ws_root):
+            out.append(policy.deny(_guard_message(tok)))
+    agent = reading.agent or previous_agent
+    for tok in reading.writes:
+        path = _resolve(tok, cwd)
+        if path is not None and not policy.is_guard_target(path, ws_root):
+            out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
+    return out
+
+
+def _dialect_decisions(code, cwd, payload, ws_root, policy, dialect):
+    out = []
+    for reading, previous_agent in _dialect_readings(code, dialect):
+        out.extend(_dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy))
+    return out
+
+
+# Operands a recursive Remove-Item must not get, read as whole tokens (lower
+# case, / separators). C:/Users and its direct children are blocked, not what
+# lies deeper, because a Windows workspace itself lives under C:/Users/<name>.
+_DANGEROUS_REMOVAL = re.compile(
+    r"(?:\.|\.\.|\./|\.\./|\*|\./\*|~|~/|~/\*|\$home|\$home/|\$home/\*|/+|/+\*"
+    r"|[a-z]:/*\*?"
+    r"|[a-z]:/+windows(?:/.*)?"
+    r"|[a-z]:/+users(?:/+[^/]*)?/*"
+    r"|/+(?:" + _PROT_NONROOT_NAMES + r")(?:/.*)?)"
+)
+
+
+def _dangerous_removals(code, dialect):
+    """Operands of a recursive Remove-Item (or alias) that hit a dangerous target."""
+    return [
+        tok
+        for reading, _ in _dialect_readings(code, dialect)
+        for tok in reading.removals
+        if _DANGEROUS_REMOVAL.fullmatch(tok.lower())
+    ]
 
 
 def _segments(cmd):
@@ -839,7 +915,7 @@ def _block(reason):
     sys.exit(0)
 
 
-def _evaluate(cmd, payload=None, ws_root=None, policy=None):
+def _evaluate(cmd, payload=None, ws_root=None, policy=None, dialect=None):
     """Run every block check against *cmd*.
 
     Calls ``_block`` (which exits 0 with a deny decision) on the first match,
@@ -907,10 +983,19 @@ def _evaluate(cmd, payload=None, ws_root=None, policy=None):
             "Use more restrictive permissions."
         )
 
+    # Recursive Remove-Item on a dangerous target (PowerShell's rm -rf)
+    if dialect is not None and _dangerous_removals(code, dialect):
+        _block(
+            "Blocked: recursive Remove-Item on a protected or dangerous target "
+            "(a drive root, Windows, Users or a user folder, home, . .. or *). "
+            "This is a best-effort guard. "
+            "Real boundary: write-scope + guard_write.py + human review."
+        )
+
     if policy is None:
         return None
     return policy.strictest(
-        structural_decisions(code, payload or {}, ws_root, policy)
+        structural_decisions(code, payload or {}, ws_root, policy, dialect)
     )
 
 
@@ -951,9 +1036,11 @@ def main():
         read = _read_command()
         if read and read[0]:
             cmd, data = read
+            dialect = None
             if _powershell.applies(data.get("tool_name")):
                 cmd = _powershell.normalise(cmd)
-            decision = _evaluate(cmd, data, _get_root(), _policy)
+                dialect = _powershell
+            decision = _evaluate(cmd, data, _get_root(), _policy, dialect)
             if decision is not None:
                 _policy.emit(decision, data)
     except Exception as e:  # noqa: BLE001 - intentional broad fail-closed
