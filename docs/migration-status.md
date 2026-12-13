@@ -1,5 +1,9 @@
 # Migration status: bash → Python
 
+**Status: finished and merged.** The migration branch `feat/windows-python-migration`
+was merged as PR #8 (merge commit `9d2298c`, 2026-06-13) and is part of `main`.
+The rest of this page is the historical record of how Phase 6b was closed.
+
 ## Current phase: Phase 6b (dual-track removed, Python-only) — COMPLETED 2026-06-12
 
 The bash-to-Python migration has reached its final phase: all original
@@ -41,22 +45,24 @@ without real usage in the window. The decisive points:
    - References in `.smug.yml`, `docs/architecture.md`, `docs/reference.md`,
      and `README.md` updated to point to `.py` equivalents.
 
-## Next gate: PR merge to main
+## Final gate: PR merge to main (done)
 
-A PR (`feat/windows-python-migration` → `main`) is currently under review
-as the final gate before Phase 6b is considered closed. Once merged, the
-dual-track phase is fully archived in production.
+The PR (`feat/windows-python-migration` → `main`) was the final gate for Phase 6b.
+It was merged as PR #8 (merge commit `9d2298c`, 2026-06-13), so the dual-track
+phase is fully archived in production.
 
-## Out of scope: Phase 7 hardening (deferred to post-main backlog)
+## Out of scope for Phase 6b: Phase 7 hardening
 
-The following items were explicitly deferred by the migration council
-and are NOT bundled with Phase 6b:
+The following items were explicitly deferred by the migration council and were
+NOT bundled with Phase 6b. Their status today:
 
-- Packaging as an installable `maicelium/` package (`pyproject.toml`,
-  entry points).
-- Single-orchestrator CLI (`bin/maicelium <subcommand>`).
-- Migration from the ad-hoc WORKSPACE.md parser-writer to PyYAML or
-  TOML (only if ≥3 parser-fragility issues are reported).
+- Packaging as an installable package (`pyproject.toml`, entry points): partly
+  shipped. `pyproject.toml` exists and installs the `mai` entry point
+  (`maicelium_cli:main`); `bin/_lib/` is not packaged. See `docs/roadmap.md` 7.1.
+- Single-orchestrator CLI: shipped as `mai <verb>` (`maicelium_cli.py`, with the
+  `./mai` and `mai.cmd` shims), not as `bin/maicelium <subcommand>`.
+- Migration from the ad-hoc WORKSPACE.md parser-writer to PyYAML or TOML (only if
+  ≥3 parser-fragility issues are reported): still deferred.
 
-These remain as backlog items in Phase 7, each with its own admissibility
-review before action. Phase 7 is scheduled for post-main planning.
+The remaining items are tracked in `docs/roadmap.md`, each with its own
+admissibility review before action.
