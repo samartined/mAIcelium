@@ -8,12 +8,14 @@ and a hooks-only plugin, and that design is only correct while Claude Code keeps
 behaviours: a personal and a project skill with the same `name:` load once, a plugin
 linked under the personal skills folder ($CLAUDE_CONFIG_DIR/skills, default
 ~/.claude/skills) loads in place and runs its hooks, and a broken personal
-link hides nothing. Those behaviours are not ours, so they are pinned here against the
-real CLI. Each run starts two short headless sessions on the cheapest model, saves no
+link hides nothing; and the hard rules reach a session only while the import lines the
+doctor writes load. Those behaviours are not ours, so they are pinned here against the
+real CLI. Each run starts a few short headless sessions on the cheapest model, saves no
 session to disk, and removes every probe it created, whatever happens.
 
 The probes live in the personal skills folder for a few seconds, with names that start with
-`probe-<random>`. Other sessions running at that moment may see them briefly.
+`probe-<random>`. Other sessions running at that moment may see them briefly. L9 also
+creates a dot-folder `.probe-<random>-imports-*` directly under home for a few seconds.
 """
 
 import json
@@ -21,6 +23,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -28,6 +31,7 @@ import unittest
 PERSONAL_SKILLS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "skills")
 SESSION_TIMEOUT_SECONDS = 240
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "claude"))
 
 
 def write_skill(folder, name, description):
@@ -283,6 +287,101 @@ class BuiltInNames(unittest.TestCase):
         checkouts = checkouts_of_this_repo()
         built_in = {name for name in listed if ":" not in name and not is_ours(name, checkouts)}
         self.assertEqual(sorted(repo_skill_names() & built_in), [])
+
+
+def loaded_instructions(cwd, log):
+    """Start one headless session whose InstructionsLoaded hook appends each payload to `log`;
+    return the payloads. The hook reports every memory file Claude Code loaded, so nothing
+    depends on what the model answers. Hooks run through a POSIX shell (Git Bash on Windows),
+    hence a `/` path in the command."""
+    shell_log = log.replace("\\", "/")
+    settings = {"hooks": {"InstructionsLoaded": [{"hooks": [
+        {"type": "command", "command": 'cat >> "%s"; echo >> "%s"' % (shell_log, shell_log)}]}]}}
+    subprocess.run(
+        ["claude", "-p", "--no-session-persistence", "--model", "haiku", "--max-turns", "1", "--tools", "",
+         "--settings", json.dumps(settings), "--", "Reply with the single word ok."],
+        cwd=cwd, env=dict(os.environ, SKILLS_REPO_NESTED="1"), stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SESSION_TIMEOUT_SECONDS,
+    )
+    try:
+        with open(log, encoding="utf-8") as handle:
+            text = handle.read()
+    except FileNotFoundError:
+        return []
+    payloads, decoder, index = [], json.JSONDecoder(), 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            return payloads
+        payload, index = decoder.raw_decode(text, index)
+        payloads.append(payload)
+
+
+def same_file(left, right):
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+
+
+class ImportForms(unittest.TestCase):
+    """L9: the `@` import lines `doctor.render_import` writes into ~/.claude/CLAUDE.md load.
+
+    Claude Code keeps a path with `\\` as plain text and ends a path at a raw space, which is
+    undocumented or easy to break, so the forms the doctor writes are pinned here: from `~`,
+    absolute, and through a folder whose name has a space. The probe sits directly under
+    home (a `~/` import must point there) and is removed on every path, with the empty
+    project entry Claude Code leaves for it. The InstructionsLoaded hook says which files
+    loaded; the probe's own CLAUDE.md must be among them, so a dead hook reads differently
+    from a dead import."""
+
+    FORMS = ("tilde", "absolute", "with space")
+
+    @classmethod
+    def setUpClass(cls):
+        import doctor
+        home = os.path.realpath(os.path.expanduser("~"))
+        cls.token = secrets.token_hex(3)
+        cls.root = tempfile.mkdtemp(prefix=".probe-%s-imports-" % cls.token, dir=home)
+        try:
+            cls.rules, lines = {}, []
+            for form in cls.FORMS:
+                rule = cls.rules[form] = os.path.join(cls.root, form, "rule.md")
+                os.makedirs(os.path.dirname(rule))
+                with open(rule, "w", encoding="utf-8") as handle:
+                    handle.write("Probe rule for the %s form.\n" % form)
+                lines.append(doctor.render_import(rule, os.path.join(cls.root, "elsewhere") if form == "absolute" else home))
+            with open(os.path.join(cls.root, "CLAUDE.md"), "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines) + "\n")
+            subprocess.run(["git", "init", "-q", cls.root], check=True)
+            cls.loaded = loaded_instructions(cls.root, os.path.join(cls.root, "loaded.jsonl"))
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+        projects = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+        for name in os.listdir(projects) if os.path.isdir(projects) else []:
+            entry = os.path.join(projects, name)
+            if "probe-%s-imports" % cls.token in name and not any(files for _, _, files in os.walk(entry)):
+                shutil.rmtree(entry, ignore_errors=True)
+
+    def included(self, form):
+        return any(same_file(payload.get("file_path") or "", self.rules[form])
+                   and payload.get("load_reason") == "include" for payload in self.loaded)
+
+    def test_l9_the_hook_reports_the_probe_s_own_claude_md(self):
+        self.assertTrue(any(same_file(payload.get("file_path") or "", os.path.join(self.root, "CLAUDE.md"))
+                            for payload in self.loaded), self.loaded)
+
+    def test_l9_an_import_from_home_loads(self):
+        self.assertTrue(self.included("tilde"), self.loaded)
+
+    def test_l9_an_absolute_import_loads(self):
+        self.assertTrue(self.included("absolute"), self.loaded)
+
+    def test_l9_an_import_through_a_folder_with_a_space_loads(self):
+        self.assertTrue(self.included("with space"), self.loaded)
 
 
 class PluginManifest(unittest.TestCase):

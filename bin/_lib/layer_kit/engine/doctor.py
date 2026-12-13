@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(HERE, "hooks"))
 
 import global_links  # noqa: E402
 import identity  # noqa: E402
+import maintenance  # noqa: E402
 import run  # noqa: E402
 
 PLUGIN_LINK = identity.name(HERE)
@@ -54,6 +55,7 @@ def diagnose(repo_root, home, state_dir):
         "legacy": sorted({script for _, script in _legacy_registrations(repo_root, home)}),
         "pull": pull.get("status"),
         "pull_detail": pull.get("detail"),
+        "pull_stale_days": maintenance.stale_days(pull),
         "live": global_links.load_state(state_dir, LIVE),
         "last_error": _last_line(last_error) if os.path.exists(last_error) else None,
         "hard_rules": _hard_rules_state(repo_root, home),
@@ -69,6 +71,7 @@ def healthy(diagnosis):
         and not diagnosis["conflicts"]
         and not diagnosis["legacy"]
         and diagnosis["pull"] != "diverged"
+        and not diagnosis.get("pull_stale_days")
         and not (live and not live.get("passed"))
         and diagnosis["hard_rules"] == "ok"
     )
@@ -84,8 +87,10 @@ def format_report(diagnosis):
         "conflicts: %s" % (", ".join(diagnosis["conflicts"]) or "none"),
         "manual registrations of delivered hooks: %s" % (", ".join(diagnosis["legacy"]) or "none"),
         "hard rules import: %s%s" % (diagnosis["hard_rules"], HARD_RULES_HINTS.get(diagnosis["hard_rules"], "")),
-        "last pull: %s%s" % (diagnosis["pull"] or "never",
-                             " (%s)" % diagnosis["pull_detail"] if diagnosis.get("pull_detail") else ""),
+        "last pull: %s%s%s" % (diagnosis["pull"] or "never",
+                               " (%s)" % diagnosis["pull_detail"] if diagnosis.get("pull_detail") else "",
+                               "; failing for %d days" % diagnosis["pull_stale_days"]
+                               if diagnosis.get("pull_stale_days") else ""),
         "last live check: %s" % ("%s %s" % (live["version"], "passed" if live.get("passed") else "FAILED")
                                  if live else "never"),
     ]
@@ -96,7 +101,7 @@ def format_report(diagnosis):
 
 
 HARD_RULES_HINTS = {
-    "unloadable": " (its path has \\, which Claude Code does not load; --fix rewrites it)",
+    "unloadable": " (its path has a \\ or a raw space, which Claude Code does not load; --fix rewrites it)",
     "duplicated": " (imported more than once; --fix keeps one)",
 }
 NO_SYMLINK_PRIVILEGE = (
@@ -268,17 +273,18 @@ def _read_lines(path):
 
 
 def render_import(target, home, separator=os.sep):
-    """The import line for `target`: from `~` when it is under `home`, and always with `/`.
-    Claude Code keeps a line whose path has `\\` as plain text, so it must never carry one."""
+    """The import line for `target`: from `~` when it is under `home`, always with `/`, and
+    each space escaped as `\\ `. Claude Code keeps a path with any other `\\` as plain text
+    and ends a path at a raw space, so neither may reach the line."""
     if target.startswith(home + separator):
         target = "~" + target[len(home):]
-    return "@" + target.replace(separator, "/")
+    return "@" + target.replace(separator, "/").replace(" ", "\\ ")
 
 
 def _imports_hard_rules(line, repo_root, home):
     """True when `line` is an `@` import of this repo's hard rules in any form the doctor ever
     wrote: `\\` read as `/` and `~` as `home`. Whether Claude Code loads it is `_loads`."""
-    text = line.strip().replace("\\", "/")
+    text = line.strip().replace("\\ ", " ").replace("\\", "/")
     if not text.startswith("@"):
         return False
     target = text[1:]
@@ -288,7 +294,9 @@ def _imports_hard_rules(line, repo_root, home):
 
 
 def _loads(line):
-    return "\\" not in line
+    """A space escaped as `\\ ` is the one backslash that loads; any other, or a raw space, does not."""
+    rest = line.strip().replace("\\ ", "")
+    return "\\" not in rest and " " not in rest
 
 
 def _hard_rules_import_lines(repo_root, home):

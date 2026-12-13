@@ -35,6 +35,14 @@ LOCK = "maintenance.lock"
 PULL = "pull.json"
 LIVE = "live_check.json"
 DETAIL_LIMIT = 200
+# `offline` is also a laptop without a network, so only a failure this old is worth saying:
+# by then a refused key or a moved remote is the likelier cause.
+STALE_AFTER_SECONDS = 14 * 86400
+# Failures further apart than this belong to different runs: a machine used less than weekly
+# never alarms, though doctor still shows why its last pull failed.
+FAILURE_GAP_SECONDS = 7 * 86400
+# Results reached only after a fetch worked; they end a run of failures.
+FETCHED = {"current", "ahead", "diverged", "updated", "skipped: merge refused"}
 # ssh clients git does not drive with OpenSSH options (ssh.variant in git-config), plus
 # `simple`, the variant that takes no options at all.
 NOT_OPENSSH = {"plink", "putty", "tortoiseplink", "simple"}
@@ -131,8 +139,9 @@ def pull_with_detail(repo_root, environ):
 def _fetch_failure(git):
     """None when the fetch worked. Else the line that names the cause: the one just before git's
     first `fatal:` (ssh's own verdict, after any banner or notice it printed), or that fatal line
-    when git speaks first (https, a local path) or only warned or hinted before it, or the last
-    line when there is no fatal one. What follows the first fatal line is generic advice."""
+    when git speaks first (https, a local path) or only warned or hinted before it. What follows
+    the first fatal line is generic advice. Without a `fatal:` line (git translates it), see
+    `_untranslated_cause`."""
     try:
         completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
@@ -142,11 +151,33 @@ def _fetch_failure(git):
     lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
     if not lines:
         return "git fetch exited with %d" % completed.returncode
-    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), len(lines))
+    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), None)
+    if first_fatal is None:
+        return _untranslated_cause(completed.stderr, lines)[:DETAIL_LIMIT]
     cause = lines[max(first_fatal - 1, 0)]
-    if first_fatal < len(lines) and cause.lower().startswith(("warning:", "hint:")):
+    if _is_notice(cause):
         cause = lines[first_fatal]
     return cause[:DETAIL_LIMIT]
+
+
+def _untranslated_cause(stderr, lines):
+    """Git's generic failure ("Could not read from remote repository", a blank line, then advice)
+    is the last thing before the last blank line (a server banner may hold blank lines of its
+    own earlier on), so the cause is the line before it, or that message when nothing precedes
+    it. With no blank line, the last line is git's own message."""
+    raw = stderr.rstrip().splitlines()
+    blanks = [index for index, line in enumerate(raw) if not line.strip()]
+    if not blanks:
+        return lines[-1]
+    block = [line.strip() for line in raw[:blanks[-1]] if line.strip()]
+    if len(block) >= 2 and not _is_notice(block[-2]):
+        return block[-2]
+    return block[-1] if block else lines[-1]
+
+
+def _is_notice(line):
+    """A warning or hint (git's, or ssh's own `Warning:`), which never names the cause."""
+    return line.lower().startswith(("warning:", "hint:"))
 
 
 def _fast_forward(git):
@@ -173,10 +204,38 @@ def run(repo_root, skills_dir, state_dir, claude_version, run_live_checks, now=t
             summary["pull"], detail = pull_with_detail(repo_root, environ)
         except Exception as error:
             summary["pull"], detail = "error: %s" % error, None
-        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "detail": detail, "at": now()})
+        moment = now()
+        failure_run = _failure_run(summary["pull"], global_links.load_state(state_dir, PULL), moment)
+        global_links.save_state(state_dir, PULL, dict(
+            {"status": summary["pull"], "detail": detail, "at": moment}, **failure_run))
         global_links.sync(repo_root, skills_dir, state_dir, exclude=global_links.load_exclusions(repo_root))
         summary["live_check"] = _live_check(state_dir, claude_version, run_live_checks, now)
     return summary
+
+
+def _failure_run(status, previous, moment):
+    """The current run of failed fetches: `failing_since` when it began and `last_failure` its
+    latest failed fetch. A fetch that worked ends it; runs that did not fetch (skipped, an
+    error) keep it; a failure more than FAILURE_GAP_SECONDS after the previous one starts a new
+    one, since nothing was failing in between (the machine was off, or never reached a fetch)."""
+    since, last = previous.get("failing_since"), previous.get("last_failure")
+    if status in FETCHED:
+        return {"failing_since": None, "last_failure": None}
+    if status != "offline":
+        return {"failing_since": since, "last_failure": last}
+    if since is None or last is None or moment - last > FAILURE_GAP_SECONDS:
+        since = moment
+    return {"failing_since": since, "last_failure": moment}
+
+
+def stale_days(pull_state):
+    """Whole days between the first and the latest failed fetch of the current run of failures,
+    when past STALE_AFTER_SECONDS; else None. Measured between failed fetches, not to now or to
+    the latest run: a machine left off, or only skipping, has not been failing."""
+    since, last = pull_state.get("failing_since"), pull_state.get("last_failure")
+    if pull_state.get("status") != "offline" or since is None or last is None or last - since <= STALE_AFTER_SECONDS:
+        return None
+    return int((last - since) // 86400)
 
 
 def _live_check(state_dir, claude_version, run_live_checks, now):
