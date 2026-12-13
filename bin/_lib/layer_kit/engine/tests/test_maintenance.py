@@ -126,12 +126,125 @@ class LeavesItAlone(MaintenanceCase):
         shutil.rmtree(self.remote, onerror=_make_writable_and_retry)
         self.assertEqual(self.run_maintenance()["pull"], "offline")
 
+    def test_a_failed_fetch_keeps_why_it_failed(self):
+        """A refused key and a missing network both read `offline`: git's own words tell them apart."""
+        shutil.rmtree(self.remote, onerror=_make_writable_and_retry)
+        self.run_maintenance()
+        self.assertTrue(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
+
+    def test_the_detail_names_the_cause_not_a_warning_before_it(self):
+        stderr = ("Warning: Permanently added 'example.invalid' to the list of known hosts.\n"
+                  "git@example.invalid: Permission denied (publickey).\n"
+                  "fatal: Could not read from remote repository.\n")
+        failed = subprocess.CompletedProcess([], 128, "", stderr)
+        self.assertEqual(maintenance._fetch_failure(lambda *args: failed),
+                         "git@example.invalid: Permission denied (publickey).")
+
+    def test_the_detail_is_the_line_that_leads_into_git_s_fatal_message(self):
+        """ssh prints banners and notices before the cause and git generic advice after it."""
+        samples = {
+            "refused key behind notices": (
+                "** WARNING: connection is not using a post-quantum key exchange algorithm.\n"
+                "** This session may be vulnerable to \"store now, decrypt later\" attacks.\n"
+                "git@example.invalid: Permission denied (publickey).\n"
+                "fatal: Could not read from remote repository.\n\n"
+                "Please make sure you have the correct access rights\nand the repository exists.\n",
+                "git@example.invalid: Permission denied (publickey)."),
+            "changed host key": (
+                "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
+                "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\n"
+                "Host key verification failed.\n"
+                "fatal: Could not read from remote repository.\n",
+                "Host key verification failed."),
+            "unresolved ssh host": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fatal: Could not read from remote repository.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "https failure": (
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid\n",
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid"),
+            "git warning before its fatal line": (
+                "warning: redirecting to https://example.invalid/x.git/\n"
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid\n",
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid"),
+            "missing local remote": (
+                "fatal: '/srv/missing.git' does not appear to be a git repository\n"
+                "fatal: Could not read from remote repository.\n",
+                "fatal: '/srv/missing.git' does not appear to be a git repository"),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
+    def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
+        address = git(self.clone, "remote", "get-url", "origin")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+        self.run_maintenance()
+        self.assertTrue(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
+        git(self.clone, "remote", "set-url", "origin", address)
+        self.assertEqual(self.run_maintenance()["pull"], "current")
+        self.assertIsNone(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
+
 
 class Unattended(MaintenanceCase):
     def test_git_never_waits_for_a_password(self):
         environment = maintenance.git_environment({})
         self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
         self.assertIn("BatchMode=yes", environment["GIT_SSH_COMMAND"])
+
+    # GIT_SSH_COMMAND overrides core.sshCommand and GIT_SSH, so forcing one would replace
+    # the ssh command a machine reaches its remote with (an agent, a key, another client):
+    # git's order is GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, then plain ssh.
+
+    def test_batch_mode_goes_on_the_ssh_command_configured_for_the_repo(self):
+        calls = os.path.join(self.root, "calls.log")
+        recorder = os.path.join(self.root, "recorder.py")
+        with open(recorder, "w") as handle:
+            handle.write("import sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nsys.exit(1)\n" % calls)
+        command = '"%s" "%s"' % (sys.executable.replace("\\", "/"), recorder.replace("\\", "/"))
+        git(self.clone, "config", "core.sshCommand", command)
+        git(self.clone, "remote", "set-url", "origin", "ssh://git@example.invalid/layer.git")
+        empty = os.path.join(self.root, "empty.gitconfig")
+        open(empty, "w").close()
+        environ = {key: value for key, value in os.environ.items()
+                   if key not in ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT")}
+        self.assertEqual(maintenance.pull(self.clone, dict(environ, GIT_CONFIG_GLOBAL=empty)), "offline")
+        self.assertTrue(os.path.exists(calls), "git did not use the ssh command configured for the repo")
+        with open(calls) as handle:
+            self.assertIn("BatchMode=yes", handle.read())
+
+    def test_a_blank_git_ssh_command_counts_as_unset(self):
+        environment = maintenance.git_environment({"GIT_SSH_COMMAND": "  "}, ssh_command="ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+
+    def test_the_configured_command_keeps_its_own_words(self):
+        environment = maintenance.git_environment({}, ssh_command="C:/Windows/System32/OpenSSH/ssh.exe")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes")
+
+    def test_git_ssh_command_wins_over_the_configured_command(self):
+        environment = maintenance.git_environment({"GIT_SSH_COMMAND": "ssh -i key"}, ssh_command="other-ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -i key -o BatchMode=yes")
+
+    def test_the_configured_command_wins_over_git_ssh(self):
+        environment = maintenance.git_environment({"GIT_SSH": "/opt/wrapper"}, ssh_command="ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+
+    def test_git_ssh_alone_is_left_as_it_is(self):
+        environment = maintenance.git_environment({"GIT_SSH": "/opt/wrapper"})
+        self.assertNotIn("GIT_SSH_COMMAND", environment)
+        self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_a_client_that_is_not_openssh_is_left_as_it_is(self):
+        for ssh_command, ssh_variant, environ in (
+            ('"C:/Program Files/PuTTY/plink.exe" -batch', None, {}),
+            ("TortoisePlink", None, {}),
+            ("my-wrapper", "simple", {}),
+            ("my-wrapper", None, {"GIT_SSH_VARIANT": "plink"}),
+        ):
+            environment = maintenance.git_environment(environ, ssh_command=ssh_command, ssh_variant=ssh_variant)
+            self.assertNotIn("GIT_SSH_COMMAND", environment, ssh_command)
 
     def test_a_second_copy_steps_aside_while_one_runs(self):
         with maintenance.single_run(self.state) as first:
