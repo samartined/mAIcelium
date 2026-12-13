@@ -155,7 +155,7 @@ def _fetch_failure(git):
     if first_fatal is None:
         return _untranslated_cause(completed.stderr, lines)[:DETAIL_LIMIT]
     cause = lines[max(first_fatal - 1, 0)]
-    if cause.lower().startswith(("warning:", "hint:")):
+    if _is_notice(cause):
         cause = lines[first_fatal]
     return cause[:DETAIL_LIMIT]
 
@@ -170,7 +170,14 @@ def _untranslated_cause(stderr, lines):
     if not blanks:
         return lines[-1]
     block = [line.strip() for line in raw[:blanks[-1]] if line.strip()]
-    return block[-2] if len(block) >= 2 else (block[-1] if block else lines[-1])
+    if len(block) >= 2 and not _is_notice(block[-2]):
+        return block[-2]
+    return block[-1] if block else lines[-1]
+
+
+def _is_notice(line):
+    """A warning or hint (git's, or ssh's own `Warning:`), which never names the cause."""
+    return line.lower().startswith(("warning:", "hint:"))
 
 
 def _fast_forward(git):

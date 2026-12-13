@@ -209,6 +209,30 @@ class LeavesItAlone(MaintenanceCase):
             failed = subprocess.CompletedProcess([], 128, "", stderr)
             self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
 
+    def test_the_detail_with_git_s_real_translated_messages(self):
+        """Review of #102, on Linux: the German message is git 2.43's real output, with the
+        `Schwerwiegend: ` prefix current git source translates `fatal: ` to; the French prefix
+        has a no-break space before its colon. ssh's own `Warning:` is not translated."""
+        german_generic = ("Schwerwiegend: Konnte nicht vom Remote-Repository lesen.\n\n"
+                          "Bitte stellen Sie sicher, dass die korrekten Zugriffsrechte bestehen\n"
+                          "und das Repository existiert.\n")
+        samples = {
+            "ssh warning before the translated message": (
+                "Warning: Permanently added 'example.invalid' (ED25519) to the list of known hosts.\n" + german_generic,
+                "Schwerwiegend: Konnte nicht vom Remote-Repository lesen."),
+            "unresolved ssh host, German": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n" + german_generic,
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "unresolved ssh host, French": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fatal : impossible de lire le dépôt distant.\n\n"
+                "Veuillez vérifier que vous avez les droits d'accès\net que le dépôt existe.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
     def run_at(self, moment):
         return maintenance.run(
             self.clone, self.skills_dir, self.state, claude_version=lambda: None,
