@@ -133,6 +133,58 @@ class Unattended(MaintenanceCase):
         self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
         self.assertIn("BatchMode=yes", environment["GIT_SSH_COMMAND"])
 
+    # GIT_SSH_COMMAND overrides core.sshCommand and GIT_SSH, so forcing one would replace
+    # the ssh command a machine reaches its remote with (an agent, a key, another client):
+    # git's order is GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, then plain ssh.
+
+    def test_batch_mode_goes_on_the_ssh_command_configured_for_the_repo(self):
+        calls = os.path.join(self.root, "calls.log")
+        recorder = os.path.join(self.root, "recorder.py")
+        with open(recorder, "w") as handle:
+            handle.write("import sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nsys.exit(1)\n" % calls)
+        command = '"%s" "%s"' % (sys.executable.replace("\\", "/"), recorder.replace("\\", "/"))
+        git(self.clone, "config", "core.sshCommand", command)
+        git(self.clone, "remote", "set-url", "origin", "ssh://git@example.invalid/layer.git")
+        empty = os.path.join(self.root, "empty.gitconfig")
+        open(empty, "w").close()
+        environ = {key: value for key, value in os.environ.items()
+                   if key not in ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT")}
+        self.assertEqual(maintenance.pull(self.clone, dict(environ, GIT_CONFIG_GLOBAL=empty)), "offline")
+        self.assertTrue(os.path.exists(calls), "git did not use the ssh command configured for the repo")
+        with open(calls) as handle:
+            self.assertIn("BatchMode=yes", handle.read())
+
+    def test_a_blank_git_ssh_command_counts_as_unset(self):
+        environment = maintenance.git_environment({"GIT_SSH_COMMAND": "  "}, ssh_command="ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+
+    def test_the_configured_command_keeps_its_own_words(self):
+        environment = maintenance.git_environment({}, ssh_command="C:/Windows/System32/OpenSSH/ssh.exe")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes")
+
+    def test_git_ssh_command_wins_over_the_configured_command(self):
+        environment = maintenance.git_environment({"GIT_SSH_COMMAND": "ssh -i key"}, ssh_command="other-ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -i key -o BatchMode=yes")
+
+    def test_the_configured_command_wins_over_git_ssh(self):
+        environment = maintenance.git_environment({"GIT_SSH": "/opt/wrapper"}, ssh_command="ssh")
+        self.assertEqual(environment["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+
+    def test_git_ssh_alone_is_left_as_it_is(self):
+        environment = maintenance.git_environment({"GIT_SSH": "/opt/wrapper"})
+        self.assertNotIn("GIT_SSH_COMMAND", environment)
+        self.assertEqual(environment["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_a_client_that_is_not_openssh_is_left_as_it_is(self):
+        for ssh_command, ssh_variant, environ in (
+            ('"C:/Program Files/PuTTY/plink.exe" -batch', None, {}),
+            ("TortoisePlink", None, {}),
+            ("my-wrapper", "simple", {}),
+            ("my-wrapper", None, {"GIT_SSH_VARIANT": "plink"}),
+        ):
+            environment = maintenance.git_environment(environ, ssh_command=ssh_command, ssh_variant=ssh_variant)
+            self.assertNotIn("GIT_SSH_COMMAND", environment, ssh_command)
+
     def test_a_second_copy_steps_aside_while_one_runs(self):
         with maintenance.single_run(self.state) as first:
             with maintenance.single_run(self.state) as second:
