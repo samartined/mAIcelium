@@ -268,6 +268,8 @@ These commands can be used in IDEs that support agent commands (e.g., Claude Cod
 | `/workspace_status` | Show active projects, skills, rules, and symlink status | — | `mesh/commands/workspace_status.md` |
 | `/project_health` | Diagnostic health check across all linked projects | — | `mesh/commands/project_health.md` |
 | `/git_backup [message]` | Stage, commit, and push workspace changes | — | `mesh/commands/git_backup.md` |
+| `/add_mcp_source <path>` | Register an external directory as the MCP definitions source | — | `mesh/commands/add_mcp_source.md` |
+| `/remove_mcp_source` | Unmount the registered MCP source (the external directory is untouched) | — | `mesh/commands/remove_mcp_source.md` |
 
 For Claude Code, these commands are wired through `.claude/commands/*.yaml` files that point to the definitions in `mesh/commands/`.
 
