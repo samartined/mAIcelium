@@ -324,7 +324,7 @@ All scripts live in `bin/` and are executed from the workspace root.
 | `kit.py` | Create, share, update or import a kit (see Kits above) | `python3 bin/kit.py <action> ...` |
 | `check_public_text.py` | Fail when tracked text or commit metadata carries personal or client traces | `python3 bin/check_public_text.py [--words-from FILE] [--commits RANGE] [PATH ...]` |
 | `hook_metrics.py` | Count guard denials and heredoc use in Claude Code transcripts, per month | `bin/py.sh bin/hook_metrics.py [--since YYYY-MM] [--all] [--projects-dir DIR]` |
-| `py.sh`, `py.cmd` | Launchers that run the first of `python3`, `python`, `py -3` that actually starts (Windows Store stubs do not); `py.sh` is the hook launcher, `py.cmd` is for `cmd` | `bin/py.sh <script> [args]` |
+| `py.sh`, `py.cmd` | Launchers that run the first of `python3`, `python`, `py -3` that actually starts (Windows Store stubs do not); `py.sh` is the hook launcher, `py.cmd` is for `cmd` and is what `mai.cmd` runs the CLI with; batch-file interpreters (pyenv-win) are probed too | `bin/py.sh <script> [args]` |
 | `_lib/` | Shared package (imported by the scripts, not run directly) | — |
 
 ### `add_project.py` details

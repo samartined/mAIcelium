@@ -49,7 +49,8 @@ Both shims delegate to the same `maicelium_cli.py` entry point; no verb-dispatch
 lives in the shims themselves.
 
 **Windows note:** `pip install -e .` produces `mai.exe` as a console-script entry point.
-The `mai.cmd` shim serves as the zero-install equivalent on Windows.
+The `mai.cmd` shim serves as the zero-install equivalent on Windows. It runs the CLI through
+`bin\py.cmd`, so it uses the first of `python3`, `python` and `py -3` that actually starts.
 
 **Root resolution:** `mai` finds the workspace root automatically — it checks `--root`,
 then the `MAICELIUM_ROOT` environment variable, then walks up the directory tree looking
