@@ -140,6 +140,40 @@ class LeavesItAlone(MaintenanceCase):
         self.assertEqual(maintenance._fetch_failure(lambda *args: failed),
                          "git@example.invalid: Permission denied (publickey).")
 
+    def test_the_detail_is_the_line_that_leads_into_git_s_fatal_message(self):
+        """ssh prints banners and notices before the cause and git generic advice after it."""
+        samples = {
+            "refused key behind notices": (
+                "** WARNING: connection is not using a post-quantum key exchange algorithm.\n"
+                "** This session may be vulnerable to \"store now, decrypt later\" attacks.\n"
+                "git@example.invalid: Permission denied (publickey).\n"
+                "fatal: Could not read from remote repository.\n\n"
+                "Please make sure you have the correct access rights\nand the repository exists.\n",
+                "git@example.invalid: Permission denied (publickey)."),
+            "changed host key": (
+                "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
+                "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\n"
+                "Host key verification failed.\n"
+                "fatal: Could not read from remote repository.\n",
+                "Host key verification failed."),
+            "unresolved ssh host": (
+                "ssh: Could not resolve hostname example.invalid: Name or service not known\n"
+                "fatal: Could not read from remote repository.\n",
+                "ssh: Could not resolve hostname example.invalid: Name or service not known"),
+            "https failure": (
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid\n",
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid"),
+            "missing local remote": (
+                "fatal: '/srv/missing.git' does not appear to be a git repository\n"
+                "fatal: Could not read from remote repository.\n",
+                "fatal: '/srv/missing.git' does not appear to be a git repository"),
+        }
+        for case, (stderr, cause) in samples.items():
+            failed = subprocess.CompletedProcess([], 128, "", stderr)
+            self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
+
     def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))

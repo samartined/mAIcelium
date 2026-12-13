@@ -129,18 +129,21 @@ def pull_with_detail(repo_root, environ):
 
 
 def _fetch_failure(git):
-    """None when the fetch worked. Else git's first words on it, which name the cause (a refused
-    key, an unknown host); the lines after them are generic advice, and the warnings ssh may
-    print before them (a host added to known_hosts) say nothing about it."""
+    """None when the fetch worked. Else the line that names the cause: the one just before git's
+    first `fatal:` (ssh's own verdict, after any banner or notice it printed), or that fatal line
+    when git speaks first (https, a local path), or the last line when there is no fatal one.
+    What follows the first fatal line is generic advice."""
     try:
         completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
         return "timed out"
     if completed.returncode == 0:
         return None
-    lines = [line.strip() for line in completed.stderr.splitlines()
-             if line.strip() and not line.strip().lower().startswith("warning")]
-    return (lines[0] if lines else "git fetch exited with %d" % completed.returncode)[:DETAIL_LIMIT]
+    lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
+    if not lines:
+        return "git fetch exited with %d" % completed.returncode
+    first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), len(lines))
+    return lines[max(first_fatal - 1, 0)][:DETAIL_LIMIT]
 
 
 def _fast_forward(git):
