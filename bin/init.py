@@ -56,7 +56,7 @@ _SETTINGS_JSON = """\
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Shell",
+        "matcher": "Bash|Shell|PowerShell",
         "hooks": [
           {
             "type": "command",

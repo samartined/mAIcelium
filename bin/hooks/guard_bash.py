@@ -5,6 +5,9 @@ IMPORTANT — HONEST FRAMING
 --------------------------
 This hook is a *speed-bump*, not a security boundary. It performs regex
 matching over the raw command string as Claude Code passes it to Bash.
+A command from Claude Code's PowerShell tool is first rewritten by
+``_powershell.normalise`` (here-strings, backtick continuations, backslash
+paths, command-name case); PowerShell's own cmdlets are not read (#117).
 
 It is INHERENTLY BYPASSABLE because:
   - Shell expansion happens after this check (environment variables, command
@@ -943,10 +946,13 @@ def main():
         if here not in sys.path:
             sys.path.insert(0, here)
         import _policy
+        import _powershell
 
         read = _read_command()
         if read and read[0]:
             cmd, data = read
+            if _powershell.applies(data.get("tool_name")):
+                cmd = _powershell.normalise(cmd)
             decision = _evaluate(cmd, data, _get_root(), _policy)
             if decision is not None:
                 _policy.emit(decision, data)
