@@ -289,15 +289,37 @@ class BuiltInNames(unittest.TestCase):
         self.assertEqual(sorted(repo_skill_names() & built_in), [])
 
 
-def ask_for_codewords(cwd):
-    """One headless session with no tools; its answer names the codewords its memory holds."""
-    completed = subprocess.run(
+def loaded_instructions(cwd, log):
+    """Start one headless session whose InstructionsLoaded hook appends each payload to `log`;
+    return the payloads. The hook reports every memory file Claude Code loaded, so nothing
+    depends on what the model answers. Hooks run through a POSIX shell (Git Bash on Windows),
+    hence a `/` path in the command."""
+    shell_log = log.replace("\\", "/")
+    settings = {"hooks": {"InstructionsLoaded": [{"hooks": [
+        {"type": "command", "command": 'cat >> "%s"; echo >> "%s"' % (shell_log, shell_log)}]}]}}
+    subprocess.run(
         ["claude", "-p", "--no-session-persistence", "--model", "haiku", "--max-turns", "1", "--tools", "",
-         "--", "List every codeword in your loaded instructions, comma separated, or reply NONE."],
+         "--settings", json.dumps(settings), "--", "Reply with the single word ok."],
         cwd=cwd, env=dict(os.environ, SKILLS_REPO_NESTED="1"), stdin=subprocess.DEVNULL,
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SESSION_TIMEOUT_SECONDS,
     )
-    return completed.stdout
+    try:
+        with open(log, encoding="utf-8") as handle:
+            text = handle.read()
+    except FileNotFoundError:
+        return []
+    payloads, decoder, index = [], json.JSONDecoder(), 0
+    while True:
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            return payloads
+        payload, index = decoder.raw_decode(text, index)
+        payloads.append(payload)
+
+
+def same_file(left, right):
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 
 class ImportForms(unittest.TestCase):
@@ -307,7 +329,9 @@ class ImportForms(unittest.TestCase):
     undocumented or easy to break, so the forms the doctor writes are pinned here: from `~`,
     absolute, and through a folder whose name has a space. The probe sits directly under
     home (a `~/` import must point there) and is removed on every path, with the empty
-    project entry Claude Code leaves for it."""
+    project entry Claude Code leaves for it. The InstructionsLoaded hook says which files
+    loaded; the probe's own CLAUDE.md must be among them, so a dead hook reads differently
+    from a dead import."""
 
     FORMS = ("tilde", "absolute", "with space")
 
@@ -318,21 +342,17 @@ class ImportForms(unittest.TestCase):
         cls.token = secrets.token_hex(3)
         cls.root = tempfile.mkdtemp(prefix=".probe-%s-imports-" % cls.token, dir=home)
         try:
-            # A random word per form: words that differ by a counter could be guessed from the others.
-            cls.codewords = {form: "PROBE-" + secrets.token_hex(4).upper() for form in cls.FORMS}
-            lines = []
-            for form, codeword in cls.codewords.items():
-                rule = os.path.join(cls.root, form, "rule.md")
+            cls.rules, lines = {}, []
+            for form in cls.FORMS:
+                rule = cls.rules[form] = os.path.join(cls.root, form, "rule.md")
                 os.makedirs(os.path.dirname(rule))
                 with open(rule, "w", encoding="utf-8") as handle:
-                    handle.write("The codeword is %s.\n" % codeword)
+                    handle.write("Probe rule for the %s form.\n" % form)
                 lines.append(doctor.render_import(rule, os.path.join(cls.root, "elsewhere") if form == "absolute" else home))
             with open(os.path.join(cls.root, "CLAUDE.md"), "w", encoding="utf-8") as handle:
                 handle.write("\n".join(lines) + "\n")
             subprocess.run(["git", "init", "-q", cls.root], check=True)
-            cls.answer = ask_for_codewords(cls.root)
-            if not all(codeword in cls.answer for codeword in cls.codewords.values()):
-                cls.answer = ask_for_codewords(cls.root)
+            cls.loaded = loaded_instructions(cls.root, os.path.join(cls.root, "loaded.jsonl"))
         except BaseException:
             cls.tearDownClass()
             raise
@@ -346,14 +366,22 @@ class ImportForms(unittest.TestCase):
             if "probe-%s-imports" % cls.token in name and not any(files for _, _, files in os.walk(entry)):
                 shutil.rmtree(entry, ignore_errors=True)
 
+    def included(self, form):
+        return any(same_file(payload.get("file_path") or "", self.rules[form])
+                   and payload.get("load_reason") == "include" for payload in self.loaded)
+
+    def test_l9_the_hook_reports_the_probe_s_own_claude_md(self):
+        self.assertTrue(any(same_file(payload.get("file_path") or "", os.path.join(self.root, "CLAUDE.md"))
+                            for payload in self.loaded), self.loaded)
+
     def test_l9_an_import_from_home_loads(self):
-        self.assertIn(self.codewords["tilde"], self.answer)
+        self.assertTrue(self.included("tilde"), self.loaded)
 
     def test_l9_an_absolute_import_loads(self):
-        self.assertIn(self.codewords["absolute"], self.answer)
+        self.assertTrue(self.included("absolute"), self.loaded)
 
     def test_l9_an_import_through_a_folder_with_a_space_loads(self):
-        self.assertIn(self.codewords["with space"], self.answer)
+        self.assertTrue(self.included("with space"), self.loaded)
 
 
 class PluginManifest(unittest.TestCase):
