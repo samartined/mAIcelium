@@ -14,7 +14,7 @@ description: >-
 
 > **Always write AI resources to their canonical source of truth. Edit layers
 > directly; never edit the `mesh/` reflections of layer content; never edit
-> the `.cursor/`, `.claude/`, `.agents/` dotfolders.**
+> the generated paths in `.cursor/`, `.agents/` and `.claude/` (listed below).**
 
 There are two reflection tiers, and the agent must distinguish them:
 
@@ -26,7 +26,11 @@ mesh/{skills,rules}/{_common,_domains,_clients}/...   ← tier-1 reflection (git
 .cursor/, .agents/, .claude/...                       ← tier-2 reflection (IDE dotfolders)
 ```
 
-Writes to the dotfolders are rejected outright by the `guard_write.py` hook.
+Writes to the generated dotfolder paths (`.cursor/`, `.agents/`, `.claude/skills/`,
+`.claude/rules/maicelium/`, `.claude/projects-context.md`) are rejected by the
+`guard_write.py` hook. `.claude/settings.json` and `.claude/commands/*.yaml` are
+tracked and hand-maintained: change them only on purpose, and settings only with
+the user's confirmation.
 Writes to stale tier-1 reflections (real files under `mesh/skills/_common|_domains|_clients/`
 or `mesh/rules/_domains|_clients/` whose realpath stays inside `mesh/` instead
 of descending into `mesh/layers/`) are also rejected. The agent must edit the
@@ -42,28 +46,31 @@ Before editing any skill or rule:
    ```bash
    python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" <file>
    ```
-   - Realpath is under `mesh/layers/<layer>/…` → the reflection is a proper
-     symlink. Editing the reflection writes the layer transparently, but
+   - Realpath is inside a registered layer (under `mesh/layers/<layer>/…`, or
+     under the external path that layer is registered at, since `mesh/layers/<layer>`
+     may itself be a symlink) → the reflection is a proper symlink. Editing the reflection writes the layer transparently, but
      prefer addressing the layer path directly and always commit inside the
      **layer repo** (every layer has its own `.git`), not in mAIcelium.
-   - Realpath is still under `mesh/skills/` or `mesh/rules/` → **stale drift**.
+   - Realpath is still under `mesh/skills/` or `mesh/rules/` (no layer) → **stale drift**.
      STOP. Port the change to the matching `mesh/layers/<layer>/…` path,
      commit inside the layer repo, then run `bin/py.sh bin/sync_symlinks.py --fix-drift`
      to convert the reflection to a symlink.
 3. If the path is `mesh/rules/<name>.mdc`, `mesh/skills/<name>/SKILL.md`
    (flat, not under `_common|_domains|_clients`), `mesh/commands/…`,
-   `mesh/prompts/…`, `mesh/mcp/…`, or anywhere under `bin/`, it is a
-   mAIcelium-native resource. Edit directly and commit in the mAIcelium repo.
+   `mesh/prompts/…`, or anywhere under `bin/`, it is a mAIcelium-native
+   resource. Edit directly and commit in the mAIcelium repo. `mesh/mcp/…` is
+   not: it is a symlink to the external MCP source, so edit and commit there.
    Exception: the guards (`bin/hooks/**/*.py`, `bin/py.sh`, `bin/py.cmd`) and
    `.claude/settings*.json` are edited only with Write/Edit, and each change
    asks the user for confirmation; shell write verbs on them are denied.
 
-To list all active drift at any time:
+To list active drift without changing anything:
 ```bash
-bin/py.sh bin/sync_symlinks.py
+bin/py.sh bin/sync_symlinks.py --check-only   # drift lines on stderr, exit 1 if any
+bin/py.sh bin/sync_symlinks.py --dry-run      # preview of the whole plan
 ```
-The script prints a `⚠️ Layer-managed drift detected: N reflection(s)`
-section at the end of every run when drift exists.
+A normal run also prints a `Layer-managed drift detected: N reflection(s) ...`
+section at the end when drift exists, but it syncs everything else too.
 
 ## File organization (canonical sources of truth)
 
@@ -182,7 +189,7 @@ inside the workspace. See "Kits" in `docs/reference.md`.
 - Use **kebab-case** (hyphen-separated lowercase) for all file and directory names.
 - Skill directory names: max 64 characters.
 - Keep SKILL.md files under 500 lines.
-- Rule files: descriptive name reflecting the rule's scope (e.g., `security-checklist.md`).
+- Rule files: descriptive name reflecting the rule's scope (e.g., `security-checklist.mdc`).
 
 ## Command response format
 
@@ -210,14 +217,18 @@ mesh/                          ← Single source of truth
 │   ├── _domains/            ← Tech-stack skills (e.g., obsidian/, backend-python/)
 │   └── _clients/            ← Client-specific skills
 ├── commands/                ← Command definitions + scripts
+├── mcp/                     ← Symlink to the external MCP source (gitignored)
 └── prompts/                 ← Reusable templates
 
-.cursor/rules/       → symlinks to mesh/rules/*.md + _domains/*/*.md (prefixed domain--)
-.cursor/skills-cursor/ → symlinks to mesh/skills/_common/*/ and _domains/*/
-.claude/skills/      → symlinks to flattened mesh/skills/ (Claude Code's native skill dir)
+.cursor/rules/       → symlinks to mesh/rules/*.mdc, domain--<domain>--<file>.mdc,
+                       <client>--<file>.mdc and <project>--<file> (project rules)
+.agents/rules/       → same rule links as .cursor/rules/ (no project rules)
+.cursor/skills-cursor/, .claude/skills/, .agents/skills/
+                     → one flat namespace of symlinks: native and _common skills by name,
+                       <domain>--<skill>, <client>--<skill>; .cursor and .claude also get
+                       <project>--<skill>
+.agents/workflows/   → one symlink per mesh/commands/*.md
 .claude/rules/maicelium/ → copies of mesh/rules/*.mdc + always-on _domains/ rules (loaded natively by Claude Code)
-.agents/skills/      → symlink to flattened mesh/skills/
-.agents/workflows/   → symlink to mesh/commands/
 .claude/             → reads CLAUDE.md as entry point, projects-context.md for each project's rules
 ```
 
@@ -232,7 +243,8 @@ Run `bin/py.sh bin/sync_symlinks.py` instead; it manages all three dotfolders.
 When `bin/sync_symlinks.py` finds a reflection that is a real file/directory
 instead of a symlink (typically leftover content from before the layer model),
 it prints a drift report at the end of the run and takes no destructive
-action. Two outcomes:
+action (`--check-only` lists drift read-only and exits 1 when there is any).
+Two outcomes:
 
 - **identical drift** — reflection matches the layer byte-for-byte. Re-run
   `bin/py.sh bin/sync_symlinks.py --fix-drift` to replace it with a symlink.
@@ -245,13 +257,14 @@ the reflection instead of the layer.
 
 ## MCP configuration
 
-MCP server definitions live in `mesh/mcp/<name>.json`. Each file is IDE-agnostic:
+MCP server definitions are `<name>.json` files in the external MCP source
+(`bin/add_mcp_source.py` registers it and sync mounts it at `mesh/mcp/`, a gitignored
+symlink). Edit and commit them in that source repo, not in mAIcelium. Each file is
+IDE-agnostic; sync reads only `name` (defaults to the file name) and `config`:
 
 ```json
 {
   "name": "server-name",
-  "description": "What this MCP does",
-  "projects": ["project-name"],
   "config": {
     "type": "http",
     "url": "https://mcp.example.com/v1/mcp"
@@ -267,7 +280,7 @@ independently — credentials are never stored in `mesh/`.
 ## Auto-generated files (do not edit)
 
 - `WORKSPACE.md` — updated by `bin/add_project.py` / `bin/remove_project.py` and the layer and MCP commands
-- `.claude/projects-context.md` — regenerated by `bin/_lib/` (inlines each active project's rules)
+- `.claude/projects-context.md` — regenerated by `bin/_lib/` (rules and skills index of each active project)
 - `.claude/rules/maicelium/*` — copies of the workspace rules and the always-on domain rules, written by
   `bin/sync_symlinks.py` for Claude Code to load natively; edit `mesh/rules/` or the owning layer instead
 - `.claude/skills/*`, `.cursor/rules/*`, `.cursor/skills-cursor/*`, `.agents/rules/*`,
@@ -278,7 +291,7 @@ independently — credentials are never stored in `mesh/`.
 
 ## What NOT to do
 
-- ❌ Never edit files directly in `.cursor/`, `.claude/`, or `.agents/`.
+- ❌ Never edit generated files in `.cursor/`, `.agents/`, `.claude/skills/` or `.claude/rules/maicelium/`.
 - ❌ Never edit stale tier-1 reflections under `mesh/{skills,rules}/{_common,_domains,_clients}/…` — edit the matching layer path.
 - ❌ Never create new rules/skills in the dotfolders.
 - ❌ Never hand-link skills into `~/.claude/skills/` — use the sync, which reflects into the workspace-local `.claude/skills/`.
