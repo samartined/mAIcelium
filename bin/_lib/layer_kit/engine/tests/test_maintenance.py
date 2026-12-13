@@ -126,6 +126,28 @@ class LeavesItAlone(MaintenanceCase):
         shutil.rmtree(self.remote, onerror=_make_writable_and_retry)
         self.assertEqual(self.run_maintenance()["pull"], "offline")
 
+    def test_a_failed_fetch_keeps_why_it_failed(self):
+        """A refused key and a missing network both read `offline`: git's own words tell them apart."""
+        shutil.rmtree(self.remote, onerror=_make_writable_and_retry)
+        self.run_maintenance()
+        self.assertTrue(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
+
+    def test_the_detail_names_the_cause_not_a_warning_before_it(self):
+        stderr = ("Warning: Permanently added 'example.invalid' to the list of known hosts.\n"
+                  "git@example.invalid: Permission denied (publickey).\n"
+                  "fatal: Could not read from remote repository.\n")
+        failed = subprocess.CompletedProcess([], 128, "", stderr)
+        self.assertEqual(maintenance._fetch_failure(lambda *args: failed),
+                         "git@example.invalid: Permission denied (publickey).")
+
+    def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
+        address = git(self.clone, "remote", "get-url", "origin")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+        self.run_maintenance()
+        git(self.clone, "remote", "set-url", "origin", address)
+        self.assertEqual(self.run_maintenance()["pull"], "current")
+        self.assertIsNone(maintenance.global_links.load_state(self.state, maintenance.PULL).get("detail"))
+
 
 class Unattended(MaintenanceCase):
     def test_git_never_waits_for_a_password(self):

@@ -34,6 +34,7 @@ LIVE_TIMEOUT_SECONDS = 900
 LOCK = "maintenance.lock"
 PULL = "pull.json"
 LIVE = "live_check.json"
+DETAIL_LIMIT = 200
 # ssh clients git does not drive with OpenSSH options (ssh.variant in git-config), plus
 # `simple`, the variant that takes no options at all.
 NOT_OPENSSH = {"plink", "putty", "tortoiseplink", "simple"}
@@ -104,6 +105,11 @@ def last_live_check(state_dir):
 
 def pull(repo_root, environ):
     """Fast-forward a clean main; return what happened in a few words."""
+    return pull_with_detail(repo_root, environ)[0]
+
+
+def pull_with_detail(repo_root, environ):
+    """As `pull`, with git's own words on why the fetch failed, or None."""
     environment = git_environment(environ, *_ssh_settings(repo_root, environ))
 
     def git(*args):
@@ -113,14 +119,31 @@ def pull(repo_root, environ):
         )
 
     if git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() != DEFAULT_BRANCH:
-        return "skipped: not on main"
+        return "skipped: not on main", None
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-        return "skipped: local changes"
+        return "skipped: local changes", None
+    failure = _fetch_failure(git)
+    if failure:
+        return "offline", failure
+    return _fast_forward(git), None
+
+
+def _fetch_failure(git):
+    """None when the fetch worked. Else git's first words on it, which name the cause (a refused
+    key, an unknown host); the lines after them are generic advice, and the warnings ssh may
+    print before them (a host added to known_hosts) say nothing about it."""
     try:
-        if git("fetch", "--quiet", "origin", DEFAULT_BRANCH).returncode != 0:
-            return "offline"
+        completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
-        return "offline"
+        return "timed out"
+    if completed.returncode == 0:
+        return None
+    lines = [line.strip() for line in completed.stderr.splitlines()
+             if line.strip() and not line.strip().lower().startswith("warning")]
+    return (lines[0] if lines else "git fetch exited with %d" % completed.returncode)[:DETAIL_LIMIT]
+
+
+def _fast_forward(git):
     remote = "origin/" + DEFAULT_BRANCH
     if git("rev-parse", "HEAD").stdout == git("rev-parse", remote).stdout:
         return "current"
@@ -141,10 +164,10 @@ def run(repo_root, skills_dir, state_dir, claude_version, run_live_checks, now=t
             summary["pull"] = "busy"
             return summary
         try:
-            summary["pull"] = pull(repo_root, environ)
+            summary["pull"], detail = pull_with_detail(repo_root, environ)
         except Exception as error:
-            summary["pull"] = "error: %s" % error
-        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "at": now()})
+            summary["pull"], detail = "error: %s" % error, None
+        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "detail": detail, "at": now()})
         global_links.sync(repo_root, skills_dir, state_dir, exclude=global_links.load_exclusions(repo_root))
         summary["live_check"] = _live_check(state_dir, claude_version, run_live_checks, now)
     return summary

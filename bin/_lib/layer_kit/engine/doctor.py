@@ -45,13 +45,15 @@ LAST_ERROR = "last_error.txt"
 def diagnose(repo_root, home, state_dir):
     skills_dir = _skills_dir(home)
     last_error = os.path.join(state_dir, LAST_ERROR)
+    pull = global_links.load_state(state_dir, PULL)
     return {
         "plugin": _plugin_state(repo_root, skills_dir),
         "branch": _branch(repo_root),
         "missing_links": _missing_links(repo_root, skills_dir, state_dir),
         "conflicts": global_links.load_state(state_dir, LAST_SYNC).get("conflicts", []),
         "legacy": sorted({script for _, script in _legacy_registrations(repo_root, home)}),
-        "pull": global_links.load_state(state_dir, PULL).get("status"),
+        "pull": pull.get("status"),
+        "pull_detail": pull.get("detail"),
         "live": global_links.load_state(state_dir, LIVE),
         "last_error": _last_line(last_error) if os.path.exists(last_error) else None,
         "hard_rules": _hard_rules_state(repo_root, home),
@@ -82,7 +84,8 @@ def format_report(diagnosis):
         "conflicts: %s" % (", ".join(diagnosis["conflicts"]) or "none"),
         "manual registrations of delivered hooks: %s" % (", ".join(diagnosis["legacy"]) or "none"),
         "hard rules import: %s%s" % (diagnosis["hard_rules"], HARD_RULES_HINTS.get(diagnosis["hard_rules"], "")),
-        "last pull: %s" % (diagnosis["pull"] or "never"),
+        "last pull: %s%s" % (diagnosis["pull"] or "never",
+                             " (%s)" % diagnosis["pull_detail"] if diagnosis.get("pull_detail") else ""),
         "last live check: %s" % ("%s %s" % (live["version"], "passed" if live.get("passed") else "FAILED")
                                  if live else "never"),
     ]

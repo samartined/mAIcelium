@@ -92,6 +92,10 @@ class Diagnose(DoctorCase):
         self.write_settings({"PreToolUse": [self.legacy_group()]})
         self.assertEqual(self.diagnose()["legacy"], [self.hook_script])
 
+    def test_the_reason_a_pull_failed_is_reported(self):
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "detail": "Permission denied (publickey)."})
+        self.assertIn("last pull: offline (Permission denied (publickey).)", doctor.format_report(self.diagnose()))
+
     def test_a_live_tree_off_main_is_reported(self):
         self.fix()
         subprocess.run(["git", "-C", self.repo, "checkout", "-q", "-b", "experiment"], check=True)
