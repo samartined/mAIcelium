@@ -141,7 +141,8 @@ refused. The import map follows the same rule (`layer-map.json` lands in `kits/`
 
 **After the kit is made.** It is a git repo with no commit. Its owner pushes it (for
 example to a private GitHub repo) and, on each machine, clones it and runs
-`python3 <kit>/claude/doctor.py --fix` once. From then on every Claude Code session sees
+`python3 <kit>/claude/doctor.py --fix` once (on Windows, `python` or `py -3`, with
+Developer Mode on). From then on every Claude Code session sees
 its skills and runs its hooks, and the kit keeps itself up to date from its remote. In a
 mAIcelium workspace, `mai add-layer` mounts it as well; each skill still loads once.
 
@@ -172,7 +173,12 @@ mAIcelium workspace, `mai add-layer` mounts it as well; each skill still loads o
 `claude/engine.json` and the engine's own hooks, and never the kit's skills, rules, hooks
 or settings. It stops when an engine file was edited in the kit (or the record is
 missing) unless `--force` is given, and refuses to leave a wired hook the registry does
-not declare.
+not declare. Line endings do not count as edits, so a clone checked out with CRLF updates
+like any other. It also rewrites the kit's own hook commands of the form
+`python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook>` to start Python through
+`claude/hooks/py.sh`, which skips an interpreter that does not start (such as the
+Windows Store `python3` stub), and lists any other hook command that starts a bare
+Python, leaving it as it is.
 
 **`import` in detail.** `plan` reads the source, never changes it, and writes a map of
 what each file is and where it goes. It recognises skill folders (`SKILL.md`), Cursor

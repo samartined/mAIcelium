@@ -57,7 +57,9 @@ class DoctorCase(unittest.TestCase):
             json.dump(settings, handle)
 
     def legacy_group(self):
-        return {"matcher": "Read|Edit", "hooks": [{"type": "command", "command": self.hook_script}]}
+        # Quoted as a hook command must be: Claude Code runs hooks through bash (Git
+        # Bash on Windows), which would drop the backslashes of a bare Windows path.
+        return {"matcher": "Read|Edit", "hooks": [{"type": "command", "command": "'%s'" % self.hook_script}]}
 
     def other_group(self):
         return {"matcher": "Bash", "hooks": [{"type": "command", "command": "/usr/local/bin/other-hook"}]}
@@ -118,6 +120,24 @@ class Fix(DoctorCase):
         self.fix()
         self.assertFalse(os.path.islink(self.plugin_link()))
         self.assertEqual(self.diagnose()["plugin"], "foreign")
+
+
+class NoSymlinkPrivilege(DoctorCase):
+    """Windows creates symbolic links only with Developer Mode on (error 1314 otherwise).
+    --fix must say so and change nothing, not stop with a traceback halfway."""
+
+    def test_fix_explains_developer_mode_and_changes_nothing(self):
+        def refuse(*args, **kwargs):
+            error = OSError(22, "A required privilege is not held by the client")
+            error.winerror = 1314
+            raise error
+        original = doctor.os.symlink
+        doctor.os.symlink = refuse
+        self.addCleanup(setattr, doctor.os, "symlink", original)
+        actions = self.fix()
+        self.assertTrue(any("Developer Mode" in action for action in actions), actions)
+        self.assertFalse(os.path.lexists(self.plugin_link()))
+        self.assertFalse(os.path.lexists(os.path.join(self.skills_dir, "alpha")))
 
 
 class HardRulesImport(DoctorCase):

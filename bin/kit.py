@@ -136,6 +136,7 @@ def _print_created(report, name, owner):
             print("%s: %s" % (label, ", ".join(report[key])))
     print("Next: put it in its own git repo (for example on GitHub), then on each machine run")
     print("  python3 %s --fix" % os.path.join(report["path"], "claude", "doctor.py"))
+    print("(on Windows use python or py -3 instead of python3, with Developer Mode on)")
 
 
 def _create(args):
@@ -156,7 +157,9 @@ def _share(args):
 
 def _update(args):
     report = generator.upgrade(_kit_path(args.folder), force=args.force)
-    for key, label in (("updated", "Updated"), ("added", "Added"), ("removed", "Removed")):
+    for key, label in (("updated", "Updated"), ("added", "Added"), ("removed", "Removed"),
+                       ("rewritten", "Hooks now started through hooks/py.sh"),
+                       ("unrecognised", "Left as they are; they start a bare Python, so check them on Windows")):
         if report[key]:
             print("%s: %s" % (label, ", ".join(report[key])))
     print("The engine is up to date with this mAIcelium.")

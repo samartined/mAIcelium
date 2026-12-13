@@ -15,9 +15,13 @@ import shutil
 import subprocess
 import sys
 
+import pytest
+
 from test_hooks import REPO_ROOT, _hook_bash
 
 PY_SH = os.path.join(REPO_ROOT, "bin", "py.sh")
+# The layer kit ships its own copy, so a layer's plugin stays self-contained (#89).
+ENGINE_PY_SH = os.path.join(REPO_ROOT, "bin", "_lib", "layer_kit", "engine", "hooks", "py.sh")
 PY_CMD = os.path.join(REPO_ROOT, "bin", "py.cmd")
 
 REAL_PYTHON = sys.executable.replace("\\", "/")
@@ -58,11 +62,16 @@ def _ok_script(tmp_path):
     return str(script).replace("\\", "/")
 
 
-def _run_py_sh(stub_dir, *args):
+@pytest.fixture(params=[PY_SH, ENGINE_PY_SH], ids=["workspace", "layer-kit"])
+def launcher(request):
+    return request.param
+
+
+def _run_py_sh(launcher, stub_dir, *args):
     env = os.environ.copy()
     env["PATH"] = str(stub_dir)
     return subprocess.run(
-        [_hook_bash(), PY_SH, *args],
+        [_hook_bash(), launcher, *args],
         capture_output=True,
         text=True,
         timeout=60,
@@ -71,45 +80,50 @@ def _run_py_sh(stub_dir, *args):
     )
 
 
-def test_py_sh_skips_a_python3_that_does_not_start(tmp_path):
+def test_py_sh_skips_a_python3_that_does_not_start(tmp_path, launcher):
     stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=WORKING)
-    result = _run_py_sh(stubs, _ok_script(tmp_path))
+    result = _run_py_sh(launcher, stubs, _ok_script(tmp_path))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
 
 
-def test_py_sh_falls_back_to_the_py_launcher(tmp_path):
+def test_py_sh_falls_back_to_the_py_launcher(tmp_path, launcher):
     stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=STORE_STUB, py=PY_LAUNCHER)
-    result = _run_py_sh(stubs, _ok_script(tmp_path))
+    result = _run_py_sh(launcher, stubs, _ok_script(tmp_path))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
 
 
-def test_py_sh_fails_127_when_no_interpreter_starts(tmp_path):
+def test_py_sh_fails_127_when_no_interpreter_starts(tmp_path, launcher):
     stubs = _stub_dir(tmp_path, python3=STORE_STUB, python=STORE_STUB, py=STORE_STUB)
-    result = _run_py_sh(stubs, "-c", "print('ok')")
+    result = _run_py_sh(launcher, stubs, "-c", "print('ok')")
     assert result.returncode == 127
     assert "py.sh:" in result.stderr
     assert result.stdout == ""
 
 
-def test_py_sh_fails_127_when_path_has_no_python(tmp_path):
+def test_py_sh_fails_127_when_path_has_no_python(tmp_path, launcher):
     stubs = _stub_dir(tmp_path)
-    result = _run_py_sh(stubs, "-c", "print('ok')")
+    result = _run_py_sh(launcher, stubs, "-c", "print('ok')")
     assert result.returncode == 127
     assert "py.sh:" in result.stderr
 
 
-def test_py_sh_passes_arguments_and_exit_code_through(tmp_path):
+def test_py_sh_passes_arguments_and_exit_code_through(tmp_path, launcher):
     stubs = _stub_dir(tmp_path, python3=WORKING)
     script = tmp_path / "argv.py"
     script.write_text(
         "import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(3)\n",
         encoding="utf-8",
     )
-    result = _run_py_sh(stubs, str(script).replace("\\", "/"), "a b", "c")
+    result = _run_py_sh(launcher, stubs, str(script).replace("\\", "/"), "a b", "c")
     assert result.returncode == 3, result.stderr
     assert json.loads(result.stdout) == ["a b", "c"]
+
+
+def test_the_layer_kit_ships_the_workspace_launcher_unchanged():
+    with open(PY_SH, "rb") as workspace, open(ENGINE_PY_SH, "rb") as kit:
+        assert kit.read() == workspace.read()
 
 
 if sys.platform == "win32":

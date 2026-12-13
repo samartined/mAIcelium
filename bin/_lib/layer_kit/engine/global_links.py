@@ -13,11 +13,12 @@ when it takes a name the engine wants.
 """
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
 import time
+
+import filelock
 
 MANIFEST = "manifest.json"
 ALIASES = "aliases.json"
@@ -112,7 +113,7 @@ def _retire_links(manifest, desired, skills_dir, report):
         if name in desired:
             continue
         path = os.path.join(skills_dir, name)
-        if os.path.islink(path) and os.readlink(path) == target:
+        if os.path.islink(path) and read_link(path) == target:
             try:
                 os.remove(path)
             except OSError as error:
@@ -133,8 +134,8 @@ def _place_links(manifest, desired, skills_dir, report):
                 report["conflicts"].append(name)
                 manifest.pop(name, None)
                 continue
-            elif os.readlink(path) != folder:
-                if manifest.get(name) != os.readlink(path):
+            elif read_link(path) != folder:
+                if manifest.get(name) != read_link(path):
                     report["conflicts"].append(name)
                     manifest.pop(name, None)
                     continue
@@ -145,12 +146,36 @@ def _place_links(manifest, desired, skills_dir, report):
             report["errors"].append("%s: %s" % (name, error))
 
 
+def read_link(path):
+    """Where a link points, as the path it was created with.
+
+    On Windows os.readlink returns the target with the "\\\\?\\" prefix of an
+    extended-length path, so a plain comparison with the folder the link was made
+    for never matches.
+    """
+    target = os.readlink(path)
+    if os.name == "nt":
+        if target.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + target[len("\\\\?\\UNC\\"):]
+        if target.startswith("\\\\?\\"):
+            return target[len("\\\\?\\"):]
+    return target
+
+
 def _link(target, path):
     """Point path at target in one atomic step, replacing a previous link of ours."""
     temporary = os.path.join(os.path.dirname(path), ".%s.%s" % (os.path.basename(path), secrets.token_hex(4)))
     os.symlink(target, temporary)
     try:
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            # Windows cannot rename over a directory link, so the swap there takes two
+            # steps: remove ours, then move the new one in.
+            if os.name != "nt" or not os.path.islink(path):
+                raise
+            os.remove(path)
+            os.replace(temporary, path)
     finally:
         if os.path.lexists(temporary):
             os.remove(temporary)
@@ -161,19 +186,15 @@ def _locked(state_dir):
     os.makedirs(state_dir, exist_ok=True)
     with open(os.path.join(state_dir, LOCK), "a") as handle:
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    yield False
-                    return
-                time.sleep(0.02)
+        while not filelock.try_lock(handle):
+            if time.monotonic() > deadline:
+                yield False
+                return
+            time.sleep(0.02)
         try:
             yield True
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            filelock.unlock(handle)
 
 
 def _load(state_dir, name):

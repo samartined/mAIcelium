@@ -15,7 +15,6 @@ Git never waits for a password, and a second copy steps aside while one runs.
 """
 
 import contextlib
-import fcntl
 import os
 import subprocess
 import sys
@@ -25,6 +24,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import filelock  # noqa: E402
 import global_links  # noqa: E402
 import identity  # noqa: E402
 
@@ -49,15 +49,13 @@ def git_environment(environ):
 def single_run(state_dir):
     os.makedirs(state_dir, exist_ok=True)
     with open(os.path.join(state_dir, LOCK), "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not filelock.try_lock(handle):
             yield False
             return
         try:
             yield True
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            filelock.unlock(handle)
 
 
 def last_live_check(state_dir):
@@ -70,7 +68,7 @@ def pull(repo_root, environ):
 
     def git(*args):
         return subprocess.run(
-            ["git", "-C", repo_root, *args], capture_output=True, text=True,
+            ["git", "-C", repo_root, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=environment, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
         )
 
@@ -125,7 +123,7 @@ def _live_check(state_dir, claude_version, run_live_checks, now):
 def _installed_claude_version():
     try:
         completed = subprocess.run(
-            ["claude", "--version"], capture_output=True, text=True,
+            ["claude", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -138,7 +136,7 @@ def _run_live_checks():
     try:
         completed = subprocess.run(
             [sys.executable, os.path.join(HERE, "tests", "test_live_platform.py")],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=LIVE_TIMEOUT_SECONDS,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=LIVE_TIMEOUT_SECONDS,
             env=dict(os.environ, **{identity.NESTED_ENV: "1"}),
         )
     except subprocess.TimeoutExpired:

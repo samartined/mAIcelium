@@ -30,7 +30,10 @@ have to do something.
 
 - `python3 claude/doctor.py` reports the state; `--fix` repairs it; `--uninstall` removes
   everything it added.
-- Works on Linux and macOS.
+- Works on Linux, macOS and Windows. On Windows run it with `python` or `py -3` (there
+  `python3` is often the Microsoft Store stub) and turn Developer Mode on, since the
+  skill links are symlinks. Hooks start Python through `claude/hooks/py.sh`, which skips
+  an interpreter that does not start.
 
 ## Settings
 
