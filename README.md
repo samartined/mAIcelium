@@ -71,21 +71,35 @@ mAIcelium/
 │   │   └── _domains/          # Tech stack skills (often symlink-mounted from layers)
 │   ├── commands/              # Agent command definitions
 │   │   └── scripts/           # Python scripts for fuzzy-matched commands
-│   └── prompts/               # Reusable prompt templates
-├── bin/                       # Automation scripts
+│   ├── prompts/               # Reusable prompt templates
+│   └── mcp/                   # External MCP source (git-ignored symlink, see `mai add-mcp`)
+├── bin/                       # Automation scripts (one Python file per `mai` verb, plus helpers)
 │   ├── init.py                # Initialize the workspace
 │   ├── add_project.py         # Plug in a project
 │   ├── remove_project.py      # Unplug a project
 │   ├── sync_symlinks.py       # Rebuild all symlinks
-│   └── separate_git.py        # Separate .git from workspace (optional)
+│   ├── separate_git.py        # Separate .git from workspace (optional)
+│   ├── add_mcp_source.py, remove_mcp_source.py
+│   ├── add_mesh_layer.py, remove_mesh_layer.py
+│   ├── set_project_flag.py, kit.py
+│   ├── check_public_text.py, hook_metrics.py
+│   ├── py.sh, py.cmd          # Launchers that pick a working Python interpreter
+│   ├── hooks/                 # PreToolUse guards (guard_bash.py, guard_write.py)
+│   └── _lib/                  # Shared package used by the scripts
 ├── projects/                  # Symlinks to active repos
 ├── repos/                     # Repository registry
 ├── .cursor/                   # Auto-generated Cursor config (symlinks)
-├── .claude/                   # Claude Code config + auto-generated context
+├── .claude/                   # Claude Code config + generated context
+│   ├── settings.json          # Permissions and hooks (tracked)
+│   ├── commands/              # Slash command bindings (tracked)
+│   ├── rules/maicelium/       # Generated copies of the workspace rules, loaded natively (git-ignored)
 │   └── skills/                # Auto-generated skill symlinks (git-ignored)
 ├── .agents/                   # Auto-generated Antigravity config (symlinks)
 ├── CLAUDE.md                  # Entry point for Claude Code agents
 ├── AGENTS.md                  # Agent permissions and coordination rules
+├── maicelium_cli.py           # Entry point of the `mai` CLI
+├── mai, mai.cmd               # Zero-install shims (POSIX, Windows) that call maicelium_cli.py
+├── pyproject.toml             # Packaging (`pip install -e .` installs `mai`)
 ├── WORKSPACE.md               # Dynamic state — active projects list
 └── mAIcelium.code-workspace   # Auto-generated multi-root workspace (git-ignored)
 ```
@@ -146,15 +160,21 @@ mai <verb> --help   # forwarded to the target script (shows its own help if it s
 
 Global flags (must appear **before** the verb): `--root <path>`, `--version` / `-V`, `--help` / `-h`.
 
-### Shell scripts (direct invocation, no install required)
+### Scripts (direct invocation, no install required)
+
+Each script is a Python file; run it as `python3 bin/<script>.py` (on Windows, `bin\py.cmd bin\<script>.py`). The table lists the main ones; `docs/reference.md` has the full list.
 
 | Command | Description |
 |---------|-------------|
-| `bin/init.py` | Initialize a fresh workspace |
+| `bin/init.py` | Initialize a fresh workspace (it runs a sync at the end) |
 | `bin/add_project.py <path> <name>` | Plug in a project (positionals in either order; `--path`/`--name` to force) |
 | `bin/remove_project.py <name>` | Unplug a project (original repo untouched) |
-| `bin/sync_symlinks.py` | Rebuild all symlinks after changes |
+| `bin/sync_symlinks.py` | Rebuild all symlinks after changes (`--dry-run`, `--check-only`, `--fix-drift`) |
 | `bin/separate_git.py` | Move `.git` outside the workspace (avoids IDE git conflicts) |
+| `bin/add_mcp_source.py`, `bin/remove_mcp_source.py` | Mount or unmount an external MCP definitions directory at `mesh/mcp` |
+| `bin/add_mesh_layer.py`, `bin/remove_mesh_layer.py` | Add or remove a mesh layer |
+| `bin/set_project_flag.py` | Set a flag on a project entry in `WORKSPACE.md` |
+| `bin/kit.py` | Create, share, update or import a kit of skills and rules |
 
 ### IDE slash commands (with fuzzy matching)
 

@@ -17,9 +17,11 @@ Usage:
       name a skill or rule left behind: the copy is refused, saying which file and line;
       --allow lets one word through.
   kit.py update <folder> [--force]
-      Brings the kit's engine (claude/) up to this mAIcelium, leaving its skills, rules,
-      own hooks and settings alone. Stops on engine files edited in the kit unless
-      --force is given.
+      Brings the kit's engine (claude/) up to this mAIcelium, leaving its skills, rules
+      and settings alone. Its own hooks are kept too, except that a command of the form
+      `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook>` is rewritten to start through
+      hooks/py.sh, and any other command that starts a bare Python is listed. Stops on
+      engine files edited in the kit unless --force is given.
   kit.py import plan <source> [--out <map.json>]
   kit.py import apply <map.json> <folder> [--name <name>] [--owner "<name>"] [--allow <word>]...
       Converts skills and rules kept in another tool's format (Claude Code, Cursor,

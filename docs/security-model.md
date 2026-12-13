@@ -291,9 +291,25 @@ Accepted or mitigated, but not closed:
   herestring, `echo` and `printf` count as agent content, so other producers
   writing to a protected name are an ask, not a deny.
 - **`guard_bash` reads the command text only:**
-  - it does not track cwd changes inside the command (`cd projects && ln -s ~ x`);
+  - it does not track cwd changes inside the command (`cd projects && ln -s ~ x`).
+    Every relative write target (redirections, `tee`, `ln`, write verbs on guard
+    files) is resolved against the payload `cwd`, so a `cd` earlier in the same
+    command is ignored (#62);
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
+- **Segment splitting and wrapped commands have gaps** (all open issues):
+  - a lone `&` does not split segments, so `rm -rf dist & rm -rf /etc` is not
+    blocked (#55);
+  - a string passed to `bash -c` or `sh -c` is not analysed, so `bash -c 'rm -rf /etc'`
+    is not blocked (#59).
+- **Git pushes have gaps** (open issues):
+  - deleting `main` or `master` on the remote (`git push origin --delete main`,
+    `git push origin :main`) is not blocked (#56);
+  - a forced push with no refspec, `--mirror` or `--all` is not judged (#57);
+    `git push -f` is covered in the force-push paragraph above.
+- **The `mkfs`/`dd` rule can fire on the wrong command.** It matches over the
+  whole command, not per segment, so `dd if=a.img of=b.img && ls /dev/` is
+  blocked although the second segment is harmless (#58).
 - **Symlink detection is mitigated, not closed.** The agent can create symlinks
   in forms the `ln` rule does not recognise (`python -c "os.symlink(…)"`,
   `cp -s`). The mount filter and the real-directory requirement on `projects/`,
@@ -313,7 +329,7 @@ Accepted or mitigated, but not closed:
 - **Duplicate links to one repo, and a repo that is both a layer and a project,**
   work but are untidy. Cleaning them up is out of scope.
 - **The machine-wide hooks of the personal mesh layer have no CI.** They live
-  outside this repo (see #43).
+  outside this repo.
 
 ## Measuring
 

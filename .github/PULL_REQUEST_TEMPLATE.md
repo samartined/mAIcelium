@@ -10,8 +10,9 @@
 
 ## Verification
 
-- [ ] `pytest tests/ -q` passes locally
-- [ ] No new dangling references / lint warnings
+- [ ] `python -m pytest -q -m "not install"` passes locally
+- [ ] Bug fix: the test that reproduces it is included; paste its failing (red) run and the passing (green) run
+- [ ] Feature: acceptance criteria listed here, each covered by a test
 - [ ] Docs updated where relevant
 
 ## Notes
