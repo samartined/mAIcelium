@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.5.7"
+__version__ = "0.5.8"
 
 # ---------------------------------------------------------------------------
 # VERBS registry — canonical verb -> {rel_path, aliases, summary}
