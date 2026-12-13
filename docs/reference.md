@@ -52,7 +52,7 @@ verbatim to the target script — `mai sync --check-only`, `mai sync --help`, an
 | `add` | `add-project`, `add_project` | `bin/add_project.py` | Add a project symlink (exact-name bin/ writer, not fuzzy) |
 | `remove` | `rm`, `remove-project`, `remove_project` | `bin/remove_project.py` | Remove a project symlink |
 | `sync` | `sync-symlinks`, `sync_symlinks` | `bin/sync_symlinks.py` | Sync workspace symlinks (check/fix drift) |
-| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Separate a project's git history |
+| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Move the workspace's .git to a sibling backup directory |
 | `add-mcp` | `add-mcp-source`, `add_mcp_source` | `bin/add_mcp_source.py` | Mount an external MCP definitions directory |
 | `remove-mcp` | `remove-mcp-source`, `remove_mcp_source` | `bin/remove_mcp_source.py` | Unmount the current MCP source |
 | `add-layer` | `add-mesh-layer`, `add_mesh_layer` | `bin/add_mesh_layer.py` | Add a mesh layer |
@@ -170,27 +170,136 @@ mAIcelium workspace, `mai add-layer` mounts it as well; each skill still loads o
   word through; the files the kit writes for the new owner are not checked.
 
 **`update` in detail.** It replaces only the engine files recorded in
-`claude/engine.json` and the engine's own hooks, and never the kit's skills, rules, hooks
-or settings. It stops when an engine file was edited in the kit (or the record is
+`claude/engine.json` and the engine's own hook wiring, and never the kit's skills, rules
+or settings; the kit's own hooks are kept, apart from the command rewrite described
+below. It stops when an engine file was edited in the kit (or the record is
 missing) unless `--force` is given, and refuses to leave a wired hook the registry does
 not declare. Line endings do not count as edits, so a clone checked out with CRLF updates
 like any other. It also rewrites the kit's own hook commands of the form
 `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook>` to start Python through
 `claude/hooks/py.sh`, which skips an interpreter that does not start (such as the
 Windows Store `python3` stub), and lists any other hook command that starts a bare
-Python, leaving it as it is.
+Python, leaving it as it is. See "Hook commands" and "What `update` reports" below.
 
 **`import` in detail.** `plan` reads the source, never changes it, and writes a map of
 what each file is and where it goes. It recognises skill folders (`SKILL.md`), Cursor
 rules (`.mdc`), Claude Code commands, Windsurf rules, Cline rules, Copilot instructions
 and single instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`),
 which it splits by `## ` section, proposing to skip the sections that read as project
-context. Everything else is listed as unknown and skipped. Edit any target, action or
+context. Copilot instructions are `.github/copilot-instructions.md` and
+`.github/instructions/*.instructions.md` (the `applyTo` glob is kept). Everything else is listed as unknown and skipped. Edit any target, action or
 domain in the map, then `apply` builds the kit from it, never from a guess, and runs the
 same trace check as `share`.
 
-**Platforms.** The engine needs Linux or macOS (`fcntl`, symlinks); the `mai kit`
-command itself runs anywhere.
+**Hook commands.** A kit author wires the kit's own hooks in `claude/hooks/hooks.json`
+and declares them in `claude/hooks/registry.json` (`"origin": "repo"`). The command form
+the engine itself uses, and the one a kit hook must use, is:
+
+```
+sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook-name>
+```
+
+`run.py <hook-name>` is the dispatcher: it runs the script the registry names for that
+hook, and steps aside when the same script is also registered by hand in a settings file.
+`py.sh` runs the first of `python3`, `python` and `py -3` that starts. A bare `python3 ...`
+command is rewritten by `kit update` (below). Source: `generator.py` (`LAUNCHER_COMMAND`),
+`engine/hooks/py.sh`.
+
+**What `update` reports.** `mai kit update` prints one line per non-empty section, then
+`The engine is up to date with this mAIcelium.` (`bin/kit.py`, `_update`).
+
+| Section | Meaning |
+|---------|---------|
+| `Updated` / `Added` / `Removed` | Engine files (relative to `claude/`) that were replaced, added or deleted |
+| `Hooks now started through hooks/py.sh` (`rewritten`) | Hooks of the kit whose command was exactly `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook>`; now in the launcher form above |
+| `Left as they are; they start a bare Python, so check them on Windows` (`unrecognised`) | Hook commands that begin with `python`, `python3`, `python.exe`, `python3.exe` or `py` in any other form; not changed |
+
+**Platforms.** `mai kit` runs anywhere. The engine runs on Linux, macOS and Windows (the
+lock in `engine/filelock.py` uses `fcntl` on POSIX and `msvcrt` on Windows). On Windows:
+
+- Skills and the plugin are linked as symlinks, so Developer Mode must be on. Without it
+  `doctor.py --fix` links nothing and prints: `nothing linked: Windows refused to create a
+  symbolic link, and the plugin and the skills are symbolic links. Turn on Developer Mode
+  (Settings > System > For developers), open a new terminal and run doctor.py --fix again.`
+- Run `doctor.py` with `python` or `py -3`, since `python3` is often the Microsoft Store stub.
+- The hooks need `sh`: the hook command starts with `sh`, and `engine/hooks/py.sh` notes
+  that Claude Code runs command hooks through Git Bash on Windows.
+
+**`doctor.py` on each machine.** `python3 <kit>/claude/doctor.py` reports and exits 0 when
+healthy, 1 when something needs attention. `--fix` repairs, `--uninstall` removes what the
+engine added (plugin link, skill links, hard rules import, state folder). Anything the
+engine did not create is reported, never changed.
+
+| Report line | Healthy when |
+|-------------|--------------|
+| `plugin link` | `ok` (`missing` is linked by `--fix`; `foreign`, another target under that name, is left alone) |
+| `live tree branch` | `main` |
+| `skill links` | all in place |
+| `conflicts` | none (a name in `~/.claude/skills` that is not this kit's link; move it away or list it in `claude/global.json`) |
+| `manual registrations of delivered hooks` | none (`--fix` removes them from `~/.claude/settings.json` and `settings.local.json`, backup kept) |
+| `hard rules import` | `ok` |
+| `last pull` | not `diverged` and not failing for more than 14 days |
+| `last live check` | passed, or never run |
+
+The `hard rules import` is the `@` line in `~/.claude/CLAUDE.md` that points at
+`claude/hard-rules.md`. The line is written from `~` with `/` separators and each space as
+`\ `.
+
+| State | Meaning | `--fix` |
+|-------|---------|---------|
+| `ok` | One line, and Claude Code can load it | nothing |
+| `missing` | No such line | appends it |
+| `unloadable` | Every such line has a `\` other than `\ `, or a raw space, which Claude Code does not load | rewrites the first in the canonical form |
+| `duplicated` | More than one such line | keeps one (the first that loads) and removes the others |
+
+Every change to `CLAUDE.md` first copies it to `CLAUDE.md.bak-<timestamp>`.
+
+**State folder.** Per machine, outside the repo: `$SKILLS_REPO_STATE_DIR` if set; else
+`$XDG_STATE_HOME/<name>` (default `~/.local/state/<name>`), where `<name>` is `state_dir`
+from `claude/global.json` or the plugin name. `SKILLS_REPO_SKILLS_DIR` moves the skills
+folder (default `~/.claude/skills`). `SKILLS_REPO_NESTED=1` keeps the engine quiet; the
+live checks set it. Source: `engine/identity.py`.
+
+| File | What it holds |
+|------|---------------|
+| `manifest.json`, `aliases.json`, `links.lock` | The skill links the engine created, the names a workspace gives the kit's skills, and the link lock |
+| `last_sync.json`, `warned.json` | The last link sync (conflicts, errors) and the warnings already shown, so each is said once |
+| `maintenance.json`, `maintenance.lock` | When the background pull last started, and the lock that keeps a second copy from running |
+| `pull.json` | `status`, `detail`, `at`, `failing_since`, `last_failure` of the last pull |
+| `live_check.json` | Claude Code `version`, `passed`, `details`, `at` of the last live check |
+| `last_error.txt` | The traceback of an error in the SessionStart hook, which never fails a session start |
+
+**Background pull.** At session start the hook syncs the skill links and starts
+`claude/maintenance.py`, detached, at most once every 30 minutes. Source:
+`engine/hooks/session_start.py`, `engine/maintenance.py`.
+
+- It pulls only when the copy is on `main` and has no changes to tracked files (untracked
+  files do not count): `git fetch origin main`, then a fast-forward. Otherwise `pull.json`
+  gets `skipped: not on main` or `skipped: local changes`. Other results: `current`,
+  `ahead`, `diverged`, `updated`, `skipped: merge refused`, `offline` (the fetch failed).
+- Git never waits: `GIT_TERMINAL_PROMPT=0`, no stdin, a 60 second timeout. `BatchMode=yes`
+  is added to the ssh command git would use, picked in git's order: `GIT_SSH_COMMAND`,
+  `core.sshCommand`, `GIT_SSH`, plain `ssh`. A `GIT_SSH` command is left as it is, as is a
+  client that is not OpenSSH (`ssh.variant` or `GIT_SSH_VARIANT`, else the program name:
+  `plink`, `putty`, `tortoiseplink`, `simple`).
+- On a failed fetch, `detail` is the line that names the cause: normally the one before
+  git's first `fatal:` (ssh's own verdict), or that `fatal:` line when git speaks first; when
+  git translates its prefix, the line before its generic message. It is `timed out`, or
+  `git fetch exited with <n>` when there is no output. At most 200 characters. `doctor.py`
+  prints it after `last pull`.
+- `failing_since` and `last_failure` bound the current run of failed fetches. A fetch that
+  worked ends the run; skipped runs keep it; a failure more than 7 days after the previous
+  one starts a new run. When `last_failure - failing_since` exceeds 14 days, `doctor.py`
+  prints `failing for N days` and reports `needs attention`, and the SessionStart hook says
+  so once.
+- After each Claude Code version change it runs `tests/test_live_platform.py` once (15
+  minute limit) and stores the result in `live_check.json`.
+
+**When the session start speaks.** Only when the owner has to act, each once: a link
+conflict that survived two session starts; skill linking that keeps failing; a personal
+skill that hides a project's skill of the same name; a failed live check after a Claude
+Code update; a pull failing for more than 14 days; a copy that has `diverged` from its
+remote.
 
 ## Scripts
 
@@ -206,13 +315,23 @@ All scripts live in `bin/` and are executed from the workspace root.
 | `hooks/guard_bash.py` | Best-effort PreToolUse guard for destructive shell commands; checks redirection and `tee` targets with the write policy (defense-in-depth, not a security barrier; fails closed). See [security-model.md](security-model.md) | — |
 | `hooks/guard_write.py` | PreToolUse write-scope boundary for Write, Edit, MultiEdit and NotebookEdit: write roots plus name rules (fails closed). See [security-model.md](security-model.md) | — |
 | `hooks/_policy.py` | Shared, stdlib-only write policy used by both hooks (`decide()`) | — |
-| `_lib.py` | Shared functions (imported by other scripts, not run directly) | — |
+| `add_mesh_layer.py` | Register a mesh layer in `WORKSPACE.md` and sync | `python3 bin/add_mesh_layer.py <path> <name> [--client CLIENT] [--repo URL]` |
+| `remove_mesh_layer.py` | Remove a mesh layer from `WORKSPACE.md` and clean up its materializations | `python3 bin/remove_mesh_layer.py <name>` |
+| `add_mcp_source.py` | Register an external MCP source in `WORKSPACE.md` and sync | `python3 bin/add_mcp_source.py <path> [--repo URL]` |
+| `remove_mcp_source.py` | Remove the registered MCP source and sync | `python3 bin/remove_mcp_source.py` |
+| `set_project_flag.py` | Set or update a flag on a project entry in `WORKSPACE.md` | `python3 bin/set_project_flag.py <project> <flag> <value>` |
+| `kit.py` | Create, share, update or import a kit (see Kits above) | `python3 bin/kit.py <action> ...` |
+| `check_public_text.py` | Fail when tracked text or commit metadata carries personal or client traces | `python3 bin/check_public_text.py [--words-from FILE] [--commits RANGE] [PATH ...]` |
+| `hook_metrics.py` | Count guard denials and heredoc use in Claude Code transcripts, per month | `bin/py.sh bin/hook_metrics.py [--since YYYY-MM] [--all] [--projects-dir DIR]` |
+| `py.sh`, `py.cmd` | Launchers that run the first of `python3`, `python`, `py -3` that actually starts (Windows Store stubs do not); `py.sh` is the hook launcher, `py.cmd` is for `cmd` | `bin/py.sh <script> [args]` |
+| `_lib/` | Shared package (imported by the scripts, not run directly) | — |
 
 ### `add_project.py` details
 
 ```bash
 # path first (canonical) — or name first; both work
 python3 bin/add_project.py ~/dev/my-api my-api
+python3 bin/add_project.py --code-only ~/dev/my-api my-api
 ```
 
 - **Either order**: the positional that is an existing directory (resolved relative to
@@ -225,7 +344,8 @@ python3 bin/add_project.py ~/dev/my-api my-api
 - Warns if the path is not in `repos/_registry.yaml`
 - Fails if the project name already exists (use `remove_project.py` first)
 - Imports project rules as `.cursor/rules/<name>--<rule>`
-- Imports project skills as `.cursor/skills-cursor/<name>--<skill>`
+- Imports project skills as `.cursor/skills-cursor/<name>--<skill>` and `.claude/skills/<name>--<skill>`
+- `--code-only` links the project without importing its rules and skills; the next sync currently imports them anyway (#75)
 - Checks both `.cursor/skills/` and `.cursor/skills-cursor/` in the project repo
 
 ### `remove_project.py` details
@@ -235,7 +355,7 @@ python3 bin/remove_project.py my-api
 ```
 
 - Shows active projects if no name is provided
-- Removes all `<name>--*` symlinks from `.cursor/rules/` and `.cursor/skills-cursor/`
+- Removes all `<name>--*` symlinks from `.cursor/rules/`, `.cursor/skills/`, `.cursor/skills-cursor/`, `.claude/skills/`, `.agents/rules/` and `.agents/skills/`
 - Removes the `projects/<name>` symlink only — **never the target directory**
 - Updates `WORKSPACE.md` and `.claude/projects-context.md`
 
@@ -268,6 +388,8 @@ These commands can be used in IDEs that support agent commands (e.g., Claude Cod
 | `/workspace_status` | Show active projects, skills, rules, and symlink status | — | `mesh/commands/workspace_status.md` |
 | `/project_health` | Diagnostic health check across all linked projects | — | `mesh/commands/project_health.md` |
 | `/git_backup [message]` | Stage, commit, and push workspace changes | — | `mesh/commands/git_backup.md` |
+| `/add_mcp_source <path>` | Register an external directory as the MCP definitions source | — | `mesh/commands/add_mcp_source.md` |
+| `/remove_mcp_source` | Unmount the registered MCP source (the external directory is untouched) | — | `mesh/commands/remove_mcp_source.md` |
 
 For Claude Code, these commands are wired through `.claude/commands/*.yaml` files that point to the definitions in `mesh/commands/`.
 
@@ -292,7 +414,7 @@ Rules are consumed from `mesh/rules/`. Depending on the workspace setup, some ru
 | **mAIcelium Identity** | `maicelium-identity.mdc` | Framework identity, the mandatory workflow (read WORKSPACE.md first), how rules and skills reach agents, how to change mAIcelium itself, what agents must never do, language policy |
 | **Documentation Language** | `documentation-language.mdc` | AI configuration files and technical documentation are written in English; a project rule wins for its user-facing content |
 | **Claims and Evidence** | `claims-and-evidence.mdc` | Look facts up instead of reasoning them, label claims verified or inferred, hold blockers to a higher bar |
-| **Commit Conventions** | `commit-conventions.mdc` | Conventional Commits format: `<type>(<scope>): <description>`. Types: feat, fix, docs, refactor, test, chore |
+| **Commit Conventions** | `commit-conventions.mdc` | Conventional Commits format: `<type>(<scope>): <description>`. Types: feat, fix, docs, refactor, test, chore, perf, build, ci, revert |
 | **Workspace Conventions** | `workspace-conventions.mdc` | Edit the canonical source (mAIcelium or the owning layer), never a reflection; naming; command output format. Details in `mesh/skills/workspace-guide/SKILL.md` |
 | **Coding Standards** | `_domains/software/coding-standards.mdc` | Strict TypeScript, composition over inheritance, pure functions, max 20 lines, descriptive names, DRY, early returns |
 | **Security Checklist** | `_domains/software/security-checklist.mdc` | Pre-commit checks (no credentials), auth best practices, input/output validation, infrastructure, Docker security |
@@ -374,7 +496,7 @@ Reusable prompt templates live in `mesh/prompts/`. They use `{{PLACEHOLDER}}` sy
 | `WORKSPACE.md` | Lists active projects with paths and timestamps | Auto-generated by `add/remove_project.py` |
 | `.claude/settings.json` | Claude Code permissions (allowed bash commands, PreToolUse hooks for write/bash protection) | Version-controlled; initial version generated by `init.py` |
 | `.claude/commands/*.yaml` | Claude Code slash command bindings | Version-controlled |
-| `.claude/projects-context.md` | Inlines rules and skills of active projects for Claude Code | Auto-generated by scripts |
+| `.claude/projects-context.md` | Rules of active projects inlined, and an index of their skills (skills are loaded from `.claude/skills/`), for Claude Code | Auto-generated by scripts |
 | `.claude/rules/maicelium/` | Workspace and always-on domain rules, copied for Claude Code to load natively | Auto-generated by `sync_symlinks.py` |
 | `mAIcelium.code-workspace` | Multi-root VS Code/Cursor workspace with each project as a root | Auto-generated by scripts |
 | `.smug.yml` | Tmux session layout for the workspace (optional) | Manual |

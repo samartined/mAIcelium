@@ -15,6 +15,10 @@ alwaysApply: true
 - refactor: no functional change
 - test:     add or fix tests
 - chore:    maintenance, dependencies
+- perf:     performance improvement
+- build:    build system or packaging
+- ci:       CI configuration
+- revert:   revert a previous commit
 
 ## Rules
 - Subject line: imperative mood, lowercase, no period, max 72 chars

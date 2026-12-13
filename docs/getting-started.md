@@ -8,9 +8,9 @@ This guide walks you through setting up a mAIcelium workspace from scratch and u
 
 ## Prerequisites
 
-- **Bash** (Linux/macOS default shell)
-- **Python 3** (used by scripts for YAML updates)
+- **Python 3.11 or newer** (`requires-python` in `pyproject.toml`); every workspace script is a Python script
 - **Git**
+- **Linux, macOS or Windows.** On Windows, turn on Developer Mode (Settings > System > For developers) because the workspace is built from symbolic links; `init` and `sync` refuse to run without it. Use the `mai.cmd` shim, or `bin\py.cmd` to run a script by hand from `cmd`. Claude Code runs the workspace hooks through Git Bash on Windows, with `bin/py.sh` as the launcher.
 - At least one AI-powered IDE: [Cursor](https://cursor.sh), [Claude Code](https://docs.anthropic.com/en/docs/claude-code), or Antigravity
 
 ---
@@ -36,8 +36,8 @@ This gives you the workspace structure with all the scripts, rules, and skills a
 pip install -e .
 
 # Verify
-mai --version   # prints e.g. "mai 0.5.4"
-mai --help      # lists all 12 verbs with aliases
+mai --version   # prints e.g. "mai 0.5.5"
+mai --help      # lists all 13 verbs with aliases
 
 # Check which projects are active
 mai list
@@ -66,33 +66,48 @@ python3 bin/init.py
 
 **What happens behind the scenes:**
 
-1. Creates the full directory structure (`mesh/`, `projects/`, `repos/`, `.cursor/`, `.claude/`).
+1. Creates the full directory structure (`mesh/`, `projects/`, `repos/`, `.cursor/`, `.claude/`, `.agents/`).
 2. Prepares framework-owned paths in `mesh/` and supports mounted layer paths (for example, `mesh/layers/core` feeding `mesh/rules/_domains` or `mesh/skills/_domains` through symlinks).
-3. Creates initial IDE symlinks from `mesh/rules/*.mdc` and `mesh/skills/` categories into Cursor paths.
-4. Generates `.claude/settings.json` with safe default permissions (if it doesn't already exist).
+3. Creates initial IDE symlinks for all three IDEs: Cursor (`.cursor/rules/`, `.cursor/skills-cursor/`), Claude Code (`.claude/skills/`) and Antigravity (`.agents/rules/`, `.agents/skills/`, `.agents/workflows/`).
+4. Creates `.claude/settings.json` with safe default permissions if it doesn't already exist, and keeps it if it does.
 5. Creates `WORKSPACE.md` if it doesn't exist.
 6. Copies `repos/_registry.yaml.example` → `repos/_registry.yaml` if needed.
 7. Creates a smug symlink for tmux session management.
+8. Generates `mAIcelium.code-workspace` and `.claude/projects-context.md`.
+9. Runs the sync itself (the same work as `sync_symlinks.py`, see Step 8), which also generates the MCP configs and fills `.claude/rules/maicelium/`, the rules Claude Code loads natively.
 
-After running `init.py`, run `python3 bin/sync_symlinks.py` to complete the setup — it creates `.agents/`, generates MCP configs, processes `.mdc` rule files, and resolves any layer-mounted content.
+You do not need to run `sync_symlinks.py` after `init.py`.
 
 **Expected output:**
 
 ```
-🍄 Initializing mAIcelium at: /home/user/dev/mAIcelium
-  → Creating Cursor symlinks...
-  ✔ Cursor symlinks created
-  → Creating Antigravity symlinks...
-  ✔ Antigravity symlinks created
-  ✔ .claude/settings.json created
-  ✔ WORKSPACE.md created
-  → Creating smug symlink...
-  ✔ smug symlink created
-  ✔ Script permissions set
+Initializing mAIcelium at: ~/dev/mAIcelium
+  -> Creating Cursor symlinks...
+  OK Cursor symlinks created
+  -> Creating Claude Code (.claude/skills/) symlinks...
+  OK Claude Code (.claude/skills/) symlinks created
+  -> Creating Antigravity (.agents/) symlinks...
+  OK Antigravity (.agents/) symlinks created
+  OK .claude/settings.json already exists (kept)
+  OK WORKSPACE.md created
+  OK repos/_registry.yaml created from template
+  -> Creating smug symlink...
+  OK smug symlink created
+  -> Generating workspace file...
+  OK Workspace file created (mAIcelium.code-workspace)
+  -> Generating Claude project context...
+  OK Claude project context created
+Syncing symlinks...
+  MCP config generated (no source registered)
+  .claude/rules/maicelium/ updated (5 change(s))
+  Workspace file regenerated
+Symlinks synced.
 
-✅ mAIcelium initialized successfully.
+mAIcelium initialized successfully.
    Next step: open this directory in your IDEs
 ```
+
+(`.claude/settings.json` is tracked in the repository, so on a fresh clone it is kept. The exact lines vary with what already exists.)
 
 ---
 
@@ -143,7 +158,7 @@ development:
 Open the `mAIcelium/` directory in your IDE(s) of choice. Each IDE will automatically discover its configuration:
 
 - **Cursor** reads `.cursor/rules/` and `.cursor/skills-cursor/`.
-- **Claude Code** reads `CLAUDE.md` at the root.
+- **Claude Code** reads `CLAUDE.md` at the root, the rules in `.claude/rules/maicelium/`, and the skills in `.claude/skills/`.
 - **Antigravity** reads `.agents/rules/`, `.agents/skills/`, and `.agents/workflows/`.
 
 You can open the workspace in multiple IDEs simultaneously — that's the whole point. Each one has a defined role:
@@ -181,27 +196,30 @@ If the input is ambiguous, the agent will show candidates and ask you to pick on
 
 1. Creates a symlink: `projects/my-api` → `~/dev/acme-api`
 2. If the project has `.cursor/rules/`, each rule is symlinked to `.cursor/rules/my-api--<rule-name>`
-3. If the project has `.cursor/skills/`, each skill directory is symlinked to `.cursor/skills-cursor/my-api--<skill-name>`
+3. If the project has `.cursor/skills/` or `.cursor/skills-cursor/`, each skill directory is symlinked to both `.cursor/skills-cursor/my-api--<skill-name>` and `.claude/skills/my-api--<skill-name>`
 4. Updates `WORKSPACE.md` with the project name, path, and timestamp
-5. Regenerates `.claude/projects-context.md` so Claude Code knows about the project's rules and skills
+5. Regenerates `.claude/projects-context.md` so Claude Code knows about the project's rules and skills, and `mAIcelium.code-workspace` so the project shows up as a root
 
 **Expected output:**
 
 ```
-✔ Project 'my-api' added → /home/user/dev/acme-api
-  → Importing project rules...
-    + my-api--eslint-rules.mdc
+Project 'my-api' added -> ~/dev/my-api
+  -> Importing project rules...
     + my-api--api-conventions.mdc
-  ✔ Project rules imported
-  → Importing project skills...
+    + my-api--eslint-rules.mdc
+  Project rules imported
+  -> Importing project skills (skills/)...
     + my-api--database-migrations
-  ✔ Project skills imported
-  ✔ WORKSPACE.md updated
-  ✔ Claude project context updated
+  Project skills imported (skills/)
+  WORKSPACE.md updated
+  Claude project context updated
+  Workspace file updated (mAIcelium.code-workspace)
 
 Active projects:
-lrwxrwxrwx 1 user user  26 Mar 28 10:00 my-api -> /home/user/dev/acme-api
+  my-api -> ~/dev/my-api
 ```
+
+If the path is not listed in `repos/_registry.yaml`, the script first prints a warning suggesting you add it.
 
 Now all three IDEs can see the project and its specific rules.
 
@@ -236,23 +254,25 @@ python3 bin/remove_project.py my-api
 
 **What happens behind the scenes:**
 
-1. Removes all `.cursor/rules/my-api--*` symlinks
-2. Removes all `.cursor/skills-cursor/my-api--*` symlinks
-3. Removes the `projects/my-api` symlink (the original repo is **never touched**)
-4. Updates `WORKSPACE.md` to remove the entry
-5. Regenerates `.claude/projects-context.md`
+1. Removes all `my-api--*` symlinks under `.cursor/rules/`, `.cursor/skills-cursor/`, `.claude/skills/` and `.agents/`
+2. Removes the `projects/my-api` symlink (the original repo is **never touched**) and the `.agents/projects/my-api/` tree of symlinks
+3. Updates `WORKSPACE.md` to remove the entry
+4. Regenerates `.claude/projects-context.md` and `mAIcelium.code-workspace`
 
 **Expected output:**
 
 ```
-  - my-api--eslint-rules.mdc
   - my-api--api-conventions.mdc
-  ✔ 2 project rule(s) removed
+  - my-api--eslint-rules.mdc
+  2 symlink(s) removed from .cursor/rules/
   - my-api--database-migrations
-  ✔ 1 project skill(s) removed
-✔ Project 'my-api' removed from workspace (original repo untouched)
-  ✔ WORKSPACE.md updated
-  ✔ Claude project context updated
+  1 symlink(s) removed from .cursor/skills-cursor/
+  - my-api--database-migrations
+  1 symlink(s) removed from .claude/skills/
+Project 'my-api' removed from workspace (original repo untouched)
+  WORKSPACE.md updated
+  Claude project context updated
+  Workspace file updated (mAIcelium.code-workspace)
 ```
 
 ---
@@ -267,15 +287,17 @@ python3 bin/sync_symlinks.py
 
 This script:
 
-1. Removes broken symlinks in `.cursor/rules/`, `.cursor/skills-cursor/`, and `.agents/`
+1. Removes broken symlinks in `.cursor/rules/`, `.cursor/skills-cursor/`, `.claude/skills/`, and `.agents/`, and materializes layer content into `mesh/`
 2. Recreates framework, domain, and client rule symlinks for Cursor and `.agents/`
-3. Recreates skill symlinks for Cursor and `.agents/skills/` (including layer-mounted skills)
+3. Recreates skill symlinks for Cursor, `.claude/skills/` and `.agents/skills/` (including layer-mounted skills)
 4. Re-imports rules and skills from all currently plugged-in projects
 5. Maps commands to `.agents/workflows/` and project data to `.agents/projects/`
 6. Generates MCP configs from `mesh/mcp/*.json` for all three IDEs
-7. Regenerates `.claude/projects-context.md`
+7. Regenerates `.claude/projects-context.md` and the workspace rules in `.claude/rules/maicelium/`
 8. Regenerates `mAIcelium.code-workspace`
 9. Removes legacy `.antigravity/` if present
+
+Useful flags: `--dry-run` previews the plan, `--check-only` only reports drift (exit code 1 if there is any), and `--fix-drift` turns layer reflections that are real copies back into symlinks when their content matches the layer.
 
 ---
 
@@ -312,7 +334,7 @@ Each project's rules and skills are imported with their own prefix, so there are
 ### Moving to a new machine
 
 1. Clone the mAIcelium repo
-2. Run `python3 bin/init.py`
+2. Run `python3 bin/init.py` (it syncs as part of the run)
 3. Create your `repos/_registry.yaml` with local paths
 4. Plug in the projects you need
 

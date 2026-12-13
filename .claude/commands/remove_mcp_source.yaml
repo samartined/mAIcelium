@@ -1,0 +1,4 @@
+name: remove_mcp_source
+description: Unmount the registered MCP source (the external directory is untouched)
+prompt: |
+  Read the instructions in ./mesh/commands/remove_mcp_source.md and execute them.

@@ -51,8 +51,9 @@ change, followed by an immediate release PR.
   (`git config user.email <id>+<login>@users.noreply.github.com`). No AI
   attribution trailers in commits or PRs.
 - **Public text check:** the `Public text` workflow runs
-  `bin/check_public_text.py` on every push and pull request. Names no pattern can
-  know (clients, employers) come from the `PRIVATE_WORDS` repository secret.
+  `bin/check_public_text.py` on every pull request and on pushes to `main` and
+  `dev`. Names no pattern can know (clients, employers) come from the
+  `PRIVATE_WORDS` repository secret.
   Before pushing, run it locally with your own list:
   `bin/py.sh bin/check_public_text.py --words-from <your-layer>/claude/global.json --commits origin/dev..HEAD`.
 
@@ -87,9 +88,21 @@ know before a third attempt.
 python -m pytest -q -m "not install"
 ```
 
-The CI matrix runs on ubuntu and windows with Python 3.11 and 3.12, and fails on
-any skipped test. Tests that need symlinks use `@requires_symlink`; never skip a
-test by platform.
+The `CI` workflow runs on every pull request and on pushes to `main` and `dev`,
+with three jobs:
+- `test`: the suite (`-m "not install"`) on ubuntu and windows with Python 3.11
+  and 3.12. It fails on any skipped test, and on Windows it first asserts that
+  symlinks can be created;
+- `test-no-symlink`: the same suite on ubuntu with `MAICELIUM_FORCE_NO_SYMLINK=1`.
+  It fails if no test was skipped, which proves the simulation works;
+- `mai-install`: on ubuntu and windows, `pip install -e .`, the tests marked
+  `install`, `mai --version` and `mai --help` from the real launcher, and a check
+  that the install left the tree clean.
+
+Two more workflows check every pull request: `PR title` (the title format above)
+and `Branch flow` (a PR into `main` must come from `dev`).
+
+Tests that need symlinks use `@requires_symlink`; never skip a test by platform.
 
 ## Adding a `bin/` command script
 

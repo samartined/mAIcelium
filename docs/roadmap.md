@@ -4,32 +4,40 @@ Tracked follow-up work after the bash → Python migration (Phases 1–6b, compl
 2026-06-12). Items here were deferred deliberately by the migration councils, not
 forgotten. Severity reflects impact, not effort.
 
-Status legend: **[planned]** agreed, not started · **[idea]** worth doing, undecided.
+Status legend: **[done]** shipped · **[partly done]** some of it shipped, the rest is described in the item · **[planned]** agreed, not started · **[idea]** worth doing, undecided.
 
 ---
 
 ## Phase 7 — Hardening (the four big ones)
 
-### 7.1 Installable package  [planned]
+### 7.1 Installable package  [partly done]
 Promote `bin/_lib/` to an installable package (`maicelium/` + `pyproject.toml`,
 installed via `uv pip install -e .` or `pip install -e .`) with console entry
 points. Removes the per-script `sys.path` bootstrap and the `tests/` path shims,
 enables `mypy`, and makes the CLI invokable as `maicelium-sync` etc. regardless of
-CWD. Deferred because adding a build/install step in `init.py` is exactly the
-friction we wanted to avoid on Windows-native first runs.
+CWD.
 
-### 7.2 Single-orchestrator CLI  [idea]
-Collapse the ~13 individual scripts into one entry point: `maicelium <subcommand>`
-(`maicelium sync`, `maicelium project add`, `maicelium layer add`, …). One hooks/
-permissions surface, `--help` discovery, easier shipping. Keep thin `bin/*.py`
-wrappers for backward compatibility. Pairs naturally with 7.1.
+What exists: `pyproject.toml` (setuptools, `requires-python >=3.11`, no
+dependencies) with one console script, `mai = maicelium_cli:main`, and the
+`mai-install` CI job that checks the editable install. What does not: only the
+`maicelium_cli` module is packaged (`py-modules = ["maicelium_cli"]`), so `bin/`
+and `bin/_lib/` are not an installable package, the scripts still bootstrap
+`sys.path` through `bin/_bootstrap.py`, there is no `mypy` configuration and no
+per-script entry points. A non-editable install is unsupported (see KI-002).
+`init.py` still adds no install step, to keep Windows-native first runs simple.
 
-### 7.3 CI matrix  [planned]
-GitHub Actions workflow running `pytest` on a Linux + Windows (Developer Mode ON)
-matrix on every push/PR, plus a `requirements-dev.txt` pinning `pytest`. This is
-what turns "Windows works today" into "Windows stays working" and makes the
-cross-platform guarantee continuous instead of manual. (Was BUG-08 in the
-post-implementation council.)
+### 7.2 Single-orchestrator CLI  [done]
+One entry point, `mai <verb>`, implemented in `maicelium_cli.py` (verb registry
+`VERBS`, `mai --help` generated from it). The `bin/*.py` scripts stay as the
+implementation behind it; the committed `./mai` and `mai.cmd` shims work without
+an install. Verbs are listed in `docs/reference.md`.
+
+### 7.3 CI matrix  [done]
+`.github/workflows/ci.yml` runs `pytest` on ubuntu and windows with Python 3.11
+and 3.12 on every pull request and on pushes to `main` and `dev`, with
+`requirements-dev.txt` pinning `pytest`. It asserts symlink privilege on Windows
+and fails on any skipped test there, and adds a no-symlink simulation job and a
+`mai install` job.
 
 ### 7.4 WORKSPACE.md parser → PyYAML/TOML  [idea, conditional]
 The current YAML-light parser/writer in `bin/_lib/workspace.py` and
@@ -62,71 +70,50 @@ covered by fixtures and stays dependency-free.
 - **Test ergonomics** — adopt `pytest.mark.parametrize`, move the repeated
   `_bootstrap_workspace` helpers into shared `conftest.py` fixtures, add golden-file
   snapshots for `sync` output. [idea]
-- **Windows quickstart in docs** — `docs/getting-started.md` Prerequisites still
-  lists "Bash" and the flow is Linux-only. Add a Windows-native section (Developer
-  Mode requirement, `bin\py.cmd`, `python` vs `python3`). [planned]
+- **Windows quickstart in docs** — `docs/getting-started.md` lists the Windows
+  requirements (Developer Mode, `mai.cmd`, `bin\py.cmd`) in its Prerequisites, but
+  has no Windows-native section with the flow walked through step by step. [planned]
 
 ---
 
-## Test-reliability audit (adversarial, 2026-06-13)
+## Test-reliability audit (adversarial, 2026-06-13) — resolved
 
-An adversarial Opus review (prompt vetted for bias by a separate neutrality
-auditor) graded the test batteries **PARTIALLY RELIABLE**: the pure-logic layer
-is genuinely good (real `tmp_path` FS, observable-effect asserts, negative/edge
-cases), but the suite gives more confidence than warranted on two axes —
-real cross-platform guarantee and security/isolation. Findings, verbatim,
-ranked; tracked as GitHub issues. None says "the code doesn't work"; they say
-"the safety net guarantees less than it appears" and surface uncovered bugs.
+An adversarial review graded the test batteries partially reliable and produced
+ten findings, TR-1 to TR-10, tracked as issues #12 to #21. All ten issues are
+closed. Where each one was fixed:
 
-- **TR-1 [high]** CI ubuntu `test` job has no skip guard — the `Assert symlink
-  privilege` step is `if: runner.os == 'Windows'` only. If the 45
-  `@requires_symlink` tests skipped on ubuntu, the build would still go green.
-- **TR-2 [high]** `tests/_marks.py:_symlink_privilege` uses `except Exception:
-  return False` — an ImportError in `_lib.platform` silently turns 45 tests into
-  skips on every platform, exit 0. (Reproduced.)
-- **TR-3 [high]** Isolation breach: `test_init.py` makes `init.py` create the
-  smug symlink under the real `~/.config/smug/` (`expanduser("~")`, ignores the
-  injected root), leaving a dangling symlink in the dev's HOME. Refutes
-  "tmp_path without touching global state". (Reproduced twice.)
-- **TR-4 [high]** "152 passed" is Linux; Windows parity rests on reactive manual
-  QA + patches (e.g. the `expanduser`/`USERPROFILE` fix), not on an
-  end-to-end-green observed CI.
-- **TR-5 [med]** `init` happy path is unprovable on Windows-without-Dev-Mode
-  (all 10 `test_init` tests are `@requires_symlink`); only the abort branch is
-  covered there.
-- **TR-6 [med]** Zero tests for `mesh/commands/scripts/*` — `fuzzy.py`
-  (non-trivial matching logic) untested; `project_health.py`/`list_projects.py`
-  ignore `MAICELIUM_ROOT` (untestable in isolation) and print Unicode emojis
-  (cp1252 console risk on Windows).
-- **TR-7 [med, security]** `guard_bash.py` is bypassable: `rm -rf /home/user`,
-  `rm -rf /etc`, `rm -rf ..`, `cd / && rm -rf *` are NOT blocked; tests only
-  cover the exact cases the guard handles, not the bypasses. Green tests hide
-  a best-effort guard presented as a barrier.
-- **TR-8 [med]** No sync idempotency test; Windows risk that `os.readlink`
-  separator differs from `os.path.relpath` in `_is_correct_relative_symlink`,
-  recreating all symlinks on every SessionStart.
-- **TR-9 [low-med]** No `--strict-markers` (no `pytest.ini`/`pyproject.toml`): a
-  typo'd `@requires_symlink` is silently ignored.
-- **TR-10 [info, grave]** Same root cause as KI-001: the product's central
-  mechanism (rule injection via hook + `projects-context.md`) is broken in
-  production (IDE truncates hook output to ~2KB over a 204KB file). Tests are
-  green on *generating* the file; nothing verifies the IDE *consumes* it.
-
-Remediation sketch (when prioritized): add `pyproject.toml`/`pytest.ini` with
-`--strict-markers -ra`; guard the ubuntu job against unexpected skips; narrow
-`except Exception` → `except OSError` in `_marks`; isolate `HOME`/
-`XDG_CONFIG_HOME` in `test_init` and make `_create_smug_symlink` honour `root`;
-test `fuzzy.py` and make commands respect `MAICELIUM_ROOT`; add guard_bash
-bypass tests + harden (or document as best-effort); sync idempotency test;
-address KI-001's hook.
-
----
+- **TR-1** (#12, ubuntu job had no skip guard): `.github/workflows/ci.yml` fails
+  the `test` job when any test is skipped on a privileged runner.
+- **TR-2** (#13, `_marks.py` masked failures as skips): `tests/_marks.py` no
+  longer catches `Exception` around the import, so an `ImportError` is a loud
+  collection error; `tests/test_marks_probe.py` covers it.
+- **TR-3** (#14, `test_init` wrote into the real HOME): `tests/test_init.py` has
+  an autouse fixture that redirects HOME and XDG, and `init.py` honours
+  `MAICELIUM_CONFIG_HOME` for the smug symlink.
+- **TR-4** (#15, Windows parity rested on manual QA): the `test` job in `ci.yml`
+  runs on `windows-latest` and asserts symlink privilege.
+- **TR-5** (#16, `init` unprovable without symlink privilege):
+  `tests/test_init_privilege.py` covers the abort path, and the `test-no-symlink`
+  job runs the suite with `MAICELIUM_FORCE_NO_SYMLINK=1`.
+- **TR-6** (#17, no tests for `mesh/commands/scripts`): `tests/test_command_scripts.py`
+  and `tests/test_fuzzy.py`; the scripts honour `MAICELIUM_ROOT`.
+- **TR-7** (#18, `guard_bash.py` bypassable): the guard was rewritten and now
+  blocks the listed bypasses, and `tests/test_hooks.py` covers them. What it
+  cannot catch is documented in `docs/security-model.md`, including the gaps
+  still open as issues.
+- **TR-8** (#19, no sync idempotency test): `tests/test_sync_idempotency.py`.
+- **TR-9** (#20, no `--strict-markers`): `pyproject.toml` sets
+  `--strict-markers`, and `tests/test_marker_registration.py` checks it through
+  the repo config.
+- **TR-10** (#21, nothing verified that the IDE consumes `projects-context.md`):
+  the SessionStart hook no longer prints the file (KI-001), and always-on rules
+  are delivered as generated `.claude/rules/maicelium/` files (#79).
 
 ## Known issues (already tracked)
 
-See `docs/known-issues.md` — currently **KI-001** (SessionStart hook output
-truncation + `projects-context.md` content duplication across mesh layer +
-project). TR-10 above is the test-reliability framing of the same defect.
+See `docs/known-issues.md` for KI-001 (SessionStart hook output truncation, resolved
+and mitigated), KI-002 (`mai` CLI limitations, by design) and KI-003
+(`remove_project` stripping a same-named layer, resolved with an open residual).
 
 ---
 

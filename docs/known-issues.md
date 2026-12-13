@@ -27,10 +27,10 @@ Both issues are mitigated as of this branch (fix/hook-truncation-KI-001, TR-10 /
 **Hook no longer cats the file.** The SessionStart command now emits a short read-instruction message instead:
 
 ```json
-"command": "bin/py.sh bin/sync_symlinks.py > /dev/null && echo \"Context synced. Read .claude/projects-context.md for workspace and project rules.\" || echo \"sync_symlinks.py failed - context may be stale. Read .claude/projects-context.md.\""
+"command": "\"${CLAUDE_PROJECT_DIR:-.}\"/bin/py.sh \"${CLAUDE_PROJECT_DIR:-.}\"/bin/sync_symlinks.py > /dev/null && echo \"Context synced. Workspace rules normally load from .claude/rules/maicelium/; if they are not in your context, read them there. For a project, read its row in .claude/projects-context.md.\" || echo \"sync_symlinks.py failed - .claude/rules/maicelium/ may be stale or missing; read mesh/rules/*.mdc and mesh/rules/_domains/ directly.\""
 ```
 
-The assistant receives a concise message and must explicitly `Read .claude/projects-context.md` to load the full context. Both `bin/init.py` (the generator) and the committed `.claude/settings.json` have been updated and are byte-consistent.
+The assistant receives a concise message. Workspace rules load natively from `.claude/rules/maicelium/`; for a project it reads that project's row of `.claude/projects-context.md`. Both `bin/init.py` (the generator) and the committed `.claude/settings.json` have been updated and are byte-consistent.
 
 **Superseded for the always tier (#79).** Workspace and always-on domain rules no longer depend on this read: sync copies them into `.claude/rules/maicelium/`, which Claude Code loads natively. The hook line now says where those rules are and keeps the read instruction only for project sections and as a fallback.
 
@@ -129,6 +129,12 @@ required rather than defaulted so the global-scan footgun is gone instead of
 merely unused. Six regression tests pin both directions of the guarantee
 (project removal preserving the layer and vice versa), both section orderings,
 the `mcp_source:` block in between, and the full two-step unplug sequence.
+
+**Open residual (#74).** `remove_project` still deletes every `<name>--*`
+symlink from the mirror folders (`bin/remove_project.py`, `_remove_mirrors`). A
+client layer named like the project reflects its skills and rules under the same
+`<client>--` prefix (`bin/sync_symlinks.py`), so those reflections disappear
+until the next sync.
 
 ## KI-002 — `mai` CLI: known limitations and intentional trade-offs
 

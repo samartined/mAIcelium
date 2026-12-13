@@ -12,15 +12,20 @@ AI configuration has two origins:
 - **mAIcelium-native** — rules, skills, commands, prompts and tooling that
   describe this workspace itself live directly in this repo
   (`mesh/rules/<name>.mdc`, `mesh/skills/<name>/SKILL.md`, `mesh/commands/`,
-  `mesh/prompts/`, `mesh/mcp/`, `bin/`). Edit them here and commit in mAIcelium.
+  `mesh/prompts/`, `bin/`). Edit them here and commit in mAIcelium.
+  `mesh/mcp/` is not one of them: it is a gitignored symlink to the external MCP
+  source registered with `add_mcp_source`, so edit and commit there.
 - **Shared (layer-managed)** — reusable or client-specific content lives in an
   external layer repo mounted at `mesh/layers/<layer>/`. Everything under
   `mesh/skills/{_common,_domains,_clients}/…` and `mesh/rules/{_domains,_clients}/…`
   is a gitignored reflection of a layer: edit the file at its
   `mesh/layers/<layer>/…` path, commit in the layer repo, then run `mai sync`.
 
-Never edit the IDE dotfolders (`.cursor/`, `.claude/`, `.agents/`) or a
-reflection. If a reflection is a real file instead of a symlink (drift), port the
+Never edit a generated reflection: `.cursor/`, `.agents/`, `.claude/skills/`,
+`.claude/rules/maicelium/`, `.claude/projects-context.md` or the layer reflections
+under `mesh/`. The tracked `.claude/settings.json` and `.claude/commands/*.yaml`
+are changed only on purpose, and settings only with the user's confirmation.
+If a reflection is a real file instead of a symlink (drift), port the
 change to the layer instead of editing it.
 
 Before creating or moving a rule or skill, read

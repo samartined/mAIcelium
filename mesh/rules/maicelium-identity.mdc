@@ -63,7 +63,8 @@ When the work is on the mAIcelium repo itself, not on a linked project, follow
 
 ## What agents must never do
 
-- Edit anything in `.cursor/`, `.claude/`, or `.agents/` — they are auto-generated.
+- Edit the generated paths: `.cursor/`, `.agents/`, `.claude/skills/`, `.claude/rules/maicelium/`
+  and `.claude/projects-context.md`.
 - Run `rm -rf` on symlink targets inside `projects/` — that destroys the real repo.
   Remove only the symlink itself.
 - Create AI resources (rules, skills, commands) outside of `mesh/`.
@@ -78,7 +79,8 @@ When the work is on the mAIcelium repo itself, not on a linked project, follow
 
 In Claude Code the `guard_bash.py` and `guard_write.py` PreToolUse hooks enforce
 most of this and say what to do instead when they block. They are a best-effort
-speed-bump, not a security boundary, and other IDEs run no guards. Full model:
+speed-bump, not a security boundary. Cursor runs the same hooks by import (an `ask`
+becomes a deny there) and Antigravity runs none. Full model:
 `docs/security-model.md`.
 
 ## Language
