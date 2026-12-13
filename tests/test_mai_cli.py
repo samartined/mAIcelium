@@ -1326,6 +1326,27 @@ class TestINT12:
         )
 
 
+class TestINT12Help:
+    """INT-12b: mai init --help shows usage and never initialises the workspace."""
+
+    def test_init_help_does_not_initialise(self, tmp_path):
+        ws = tmp_path / "fresh_ws"
+        ws.mkdir()
+        home = tmp_path / "home"
+        home.mkdir()
+
+        result = _run_cli(
+            "init", "--help", root=ws,
+            extra_env={"HOME": str(home), "USERPROFILE": str(home)},
+        )
+
+        assert result.returncode == 0, (
+            f"stdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+        )
+        assert "Usage:" in result.stdout
+        assert list(ws.iterdir()) == [], "mai init --help must not create anything"
+
+
 class TestINT13:
     """INT-13: mai sync passes through child exit codes 2 AND 3 verbatim.
 

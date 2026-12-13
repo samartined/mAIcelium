@@ -30,6 +30,15 @@ from _lib.workspace_writer import remove_project_entry
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 
+_HELP = """Usage: remove_project.py <name>
+
+Remove the projects/<name> symlink and its mirrored rules and skills from the
+workspace. The original repository is never touched.
+
+Options:
+  -h, --help   show this help and exit
+"""
+
 MIRROR_DIRS = (
     (".cursor", "rules"),
     (".cursor", "skills"),
@@ -101,6 +110,10 @@ def _remove_agents_project_tree(root, name):
 def main(argv=None):
     if argv is None:
         argv = sys.argv
+
+    if len(argv) > 1 and argv[1].strip() in ("--help", "-h"):
+        print(_HELP)
+        return 0
 
     if len(argv) < 2 or not argv[1].strip():
         print("Usage: remove_project.py <name>")
