@@ -38,6 +38,15 @@ def _read_workspace(root):
         return f.read().splitlines(), True
 
 
+def _is_rooted(path):
+    """os.path.isabs, plus a Windows path that starts with one slash.
+
+    Python 3.13 stopped calling "/x" absolute on Windows; it is still explicit,
+    resolved against the current drive, so it keeps the older answer.
+    """
+    return os.path.isabs(path) or (os.name == "nt" and path.startswith(("/", "\\")))
+
+
 def _parse_path_value(raw, root):
     """Expand ~ and resolve relative paths against root, normpath.
 
@@ -46,7 +55,7 @@ def _parse_path_value(raw, root):
     fail with a clear message instead of operating on system paths.
     """
     expanded = os.path.expanduser(raw)
-    if os.path.isabs(expanded):
+    if _is_rooted(expanded):
         return os.path.normpath(expanded)
     resolved = os.path.normpath(os.path.join(root, expanded))
     root_norm = os.path.normpath(root)

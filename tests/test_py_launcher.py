@@ -159,3 +159,69 @@ if sys.platform == "win32":
         )
         assert result.stdout.strip() == "ok", result.stderr
         assert result.returncode == 3
+
+    MAI_CMD = os.path.join(REPO_ROOT, "mai.cmd")
+    CLI_PY = os.path.join(REPO_ROOT, "maicelium_cli.py")
+    SYSTEM32 = os.path.join(os.environ["SystemRoot"], "System32")
+
+    def _store_stub_python_path(tmp_path):
+        """python.exe that exits non-zero on `-c ""`, and a working python3 (#110).
+
+        python3 is a batch file around the interpreter running the tests, so the
+        fixture does not depend on the Python version.
+        """
+        stubs = tmp_path / "stubs"
+        stubs.mkdir()
+        shutil.copy(os.path.join(SYSTEM32, "where.exe"), stubs / "python.exe")
+        (stubs / "python3.bat").write_text(
+            '@echo off\r\n"%s" %%*\r\n' % sys.executable, encoding="ascii"
+        )
+        return os.pathsep.join([str(stubs), SYSTEM32])
+
+    def _batch_python_path(tmp_path):
+        """python is a batch file that wraps a real interpreter (pyenv-win style)."""
+        shims = tmp_path / "shims"
+        shims.mkdir()
+        (shims / "python.bat").write_text(
+            '@echo off\r\n"%s" %%*\r\n' % sys.executable, encoding="ascii"
+        )
+        return os.pathsep.join([str(shims), SYSTEM32])
+
+    def _run_cmd(path, *args):
+        env = os.environ.copy()
+        env["PATH"] = path
+        return subprocess.run(
+            ["cmd", "/c", *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+
+    def _cli_version():
+        return subprocess.run(
+            [sys.executable, CLI_PY, "--version"],
+            capture_output=True, text=True, timeout=60, check=True,
+        ).stdout.strip()
+
+    def test_mai_cmd_skips_a_python_that_does_not_start(tmp_path):
+        result = _run_cmd(_store_stub_python_path(tmp_path), MAI_CMD, "--version")
+        assert result.stdout.strip() == _cli_version(), result.stderr
+        assert result.returncode == 0
+
+    def test_mai_cmd_passes_arguments_and_exit_code_through(tmp_path):
+        result = _run_cmd(_store_stub_python_path(tmp_path), MAI_CMD, "no such verb")
+        assert "unknown command 'no such verb'" in result.stdout + result.stderr
+        assert result.returncode == 2
+
+    def test_mai_cmd_runs_a_batch_file_python(tmp_path):
+        result = _run_cmd(_batch_python_path(tmp_path), MAI_CMD, "--version")
+        assert result.stdout.strip() == _cli_version(), result.stderr
+        assert result.returncode == 0
+
+    def test_py_cmd_runs_a_batch_file_python(tmp_path):
+        script = tmp_path / "exit3.py"
+        script.write_text("print('ok')\nraise SystemExit(3)\n", encoding="utf-8")
+        result = _run_cmd(_batch_python_path(tmp_path), PY_CMD, str(script))
+        assert result.stdout.strip() == "ok", result.stderr
+        assert result.returncode == 3
