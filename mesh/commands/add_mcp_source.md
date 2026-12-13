@@ -31,5 +31,5 @@ Then output the script's response **verbatim** as your only reply. No extra text
 ```
 User: /add_mcp_source ~/Dev/mAIcelium-mcp
 → runs: bin/py.sh bin/add_mcp_source.py ~/Dev/mAIcelium-mcp
-→ output includes: ✔ MCP source mounted → ~/Dev/mAIcelium-mcp
+→ output includes: MCP source registered -> ~/Dev/mAIcelium-mcp
 ```
