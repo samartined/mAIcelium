@@ -134,7 +134,7 @@ mai <verb> --help   # forwarded to the target script (shows its own help if it s
 | `add` | `add-project` | Add a project symlink |
 | `remove` | `rm`, `remove-project` | Remove a project symlink |
 | `sync` | `sync-symlinks` | Sync workspace symlinks (check/fix drift) |
-| `separate-git` | `git-separate` | Separate a project's git history |
+| `separate-git` | `git-separate` | Move the workspace's .git to a sibling backup directory |
 | `add-mcp` | `add-mcp-source` | Mount an external MCP definitions directory |
 | `remove-mcp` | `remove-mcp-source` | Unmount the current MCP source |
 | `add-layer` | `add-mesh-layer` | Add a mesh layer |

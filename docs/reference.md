@@ -52,7 +52,7 @@ verbatim to the target script — `mai sync --check-only`, `mai sync --help`, an
 | `add` | `add-project`, `add_project` | `bin/add_project.py` | Add a project symlink (exact-name bin/ writer, not fuzzy) |
 | `remove` | `rm`, `remove-project`, `remove_project` | `bin/remove_project.py` | Remove a project symlink |
 | `sync` | `sync-symlinks`, `sync_symlinks` | `bin/sync_symlinks.py` | Sync workspace symlinks (check/fix drift) |
-| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Separate a project's git history |
+| `separate-git` | `git-separate`, `separate_git` | `bin/separate_git.py` | Move the workspace's .git to a sibling backup directory |
 | `add-mcp` | `add-mcp-source`, `add_mcp_source` | `bin/add_mcp_source.py` | Mount an external MCP definitions directory |
 | `remove-mcp` | `remove-mcp-source`, `remove_mcp_source` | `bin/remove_mcp_source.py` | Unmount the current MCP source |
 | `add-layer` | `add-mesh-layer`, `add_mesh_layer` | `bin/add_mesh_layer.py` | Add a mesh layer |

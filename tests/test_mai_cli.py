@@ -1347,6 +1347,31 @@ class TestINT12Help:
         assert list(ws.iterdir()) == [], "mai init --help must not create anything"
 
 
+class TestSeparateGitSummary:
+    """separate-git moves the workspace's own .git; no project is touched."""
+
+    SUMMARY = "Move the workspace's .git to a sibling backup directory"
+
+    def test_registry_summary_describes_what_the_script_does(self):
+        import sys as _sys
+        if "maicelium_cli" in _sys.modules:
+            del _sys.modules["maicelium_cli"]
+        import maicelium_cli
+
+        assert maicelium_cli.VERBS["separate-git"]["summary"] == self.SUMMARY
+
+    @pytest.mark.parametrize("doc", ["README.md", "docs/reference.md"])
+    def test_verb_tables_match_the_registry(self, doc):
+        rows = [
+            line
+            for line in (REPO_ROOT / doc).read_text(encoding="utf-8").splitlines()
+            if line.startswith("| `separate-git` |")
+        ]
+        assert len(rows) == 1, rows
+        assert self.SUMMARY in rows[0]
+        assert "project" not in rows[0].lower().replace("`", "")
+
+
 class TestINT13:
     """INT-13: mai sync passes through child exit codes 2 AND 3 verbatim.
 
