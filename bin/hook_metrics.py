@@ -7,9 +7,10 @@ directory given with ``--projects-dir``) and prints, per month:
 - ``write_denied``: Write/Edit/MultiEdit/NotebookEdit calls a PreToolUse hook
   refused, and how many of those were perimeter denials ("outside the
   workspace");
-- ``bash_denied``: Bash calls a PreToolUse hook refused;
+- ``bash_denied``: Bash and PowerShell calls a PreToolUse hook refused;
 - ``heredocs``: Bash commands that contain a heredoc (``<<`` / ``<<-``, not
-  the ``<<<`` herestring).
+  the ``<<<`` herestring), and PowerShell commands that contain a here-string
+  (``@'`` or ``@"`` ending a line).
 
 By default only sessions whose working directory is this workspace (or a
 folder inside it) are counted; ``--all`` counts every session.
@@ -33,6 +34,9 @@ from collections import defaultdict
 _WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 _HOOK_ERROR = re.compile(r"^PreToolUse:(\w+) hook error: ")
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*['\"]?[A-Za-z_]")
+_SHELL_TOOLS = ("Bash", "PowerShell")
+_HERE_STRING = re.compile(r"@['\"][ \t\r]*$", re.MULTILINE)
+_DATA_BLOCK = {"Bash": _HEREDOC, "PowerShell": _HERE_STRING}
 
 
 def _workspace_root():
@@ -85,9 +89,9 @@ def scan(projects_dir, workspace=None, since=None):
                 for item in content:
                     if not isinstance(item, dict):
                         continue
-                    if item.get("type") == "tool_use" and item.get("name") == "Bash":
+                    if item.get("type") == "tool_use" and item.get("name") in _SHELL_TOOLS:
                         command = (item.get("input") or {}).get("command", "")
-                        if isinstance(command, str) and _HEREDOC.search(command):
+                        if isinstance(command, str) and _DATA_BLOCK[item["name"]].search(command):
                             counters["heredocs"] += 1
                     elif item.get("type") == "tool_result":
                         m = _HOOK_ERROR.match(_text(item.get("content")))
@@ -97,7 +101,7 @@ def scan(projects_dir, workspace=None, since=None):
                             counters["write_denied"] += 1
                             if "outside the workspace" in _text(item.get("content")):
                                 counters["write_denied_outside"] += 1
-                        elif m.group(1) == "Bash":
+                        elif m.group(1) in _SHELL_TOOLS:
                             counters["bash_denied"] += 1
     return months
 
