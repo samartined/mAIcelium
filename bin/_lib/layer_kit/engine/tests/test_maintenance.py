@@ -165,6 +165,10 @@ class LeavesItAlone(MaintenanceCase):
             "https failure": (
                 "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid\n",
                 "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid"),
+            "git warning before its fatal line": (
+                "warning: redirecting to https://example.invalid/x.git/\n"
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid\n",
+                "fatal: unable to access 'https://example.invalid/x.git/': Could not resolve host: example.invalid"),
             "missing local remote": (
                 "fatal: '/srv/missing.git' does not appear to be a git repository\n"
                 "fatal: Could not read from remote repository.\n",

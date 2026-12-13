@@ -131,8 +131,8 @@ def pull_with_detail(repo_root, environ):
 def _fetch_failure(git):
     """None when the fetch worked. Else the line that names the cause: the one just before git's
     first `fatal:` (ssh's own verdict, after any banner or notice it printed), or that fatal line
-    when git speaks first (https, a local path), or the last line when there is no fatal one.
-    What follows the first fatal line is generic advice."""
+    when git speaks first (https, a local path) or only warned or hinted before it, or the last
+    line when there is no fatal one. What follows the first fatal line is generic advice."""
     try:
         completed = git("fetch", "--quiet", "origin", DEFAULT_BRANCH)
     except subprocess.TimeoutExpired:
@@ -143,7 +143,10 @@ def _fetch_failure(git):
     if not lines:
         return "git fetch exited with %d" % completed.returncode
     first_fatal = next((index for index, line in enumerate(lines) if line.startswith("fatal:")), len(lines))
-    return lines[max(first_fatal - 1, 0)][:DETAIL_LIMIT]
+    cause = lines[max(first_fatal - 1, 0)]
+    if first_fatal < len(lines) and cause.lower().startswith(("warning:", "hint:")):
+        cause = lines[first_fatal]
+    return cause[:DETAIL_LIMIT]
 
 
 def _fast_forward(git):
