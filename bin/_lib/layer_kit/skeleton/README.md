@@ -73,5 +73,33 @@ that identifies you or this repo.
 ## Engine updates
 
 `claude/` comes from the mAIcelium layer kit. `mai kit update <folder>` replaces the
-engine files only, and stops if any of them was edited here. Hooks marked `"origin": "repo"`
-in the registry are yours and are never touched.
+engine files only, and stops if any of them was edited here. Your skills, rules and
+settings are never touched. Hooks marked `"origin": "repo"` in the registry are yours and
+are kept; the only change is that a command written as
+`python3 "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook>` is rewritten to the form below, and
+any other command that starts a bare Python is listed so you can check it.
+
+## Your own hooks
+
+Wire them in `claude/hooks/hooks.json` with this command, so Python starts on every
+platform:
+
+```
+sh "${CLAUDE_PLUGIN_ROOT}/hooks/py.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/run.py" <hook-name>
+```
+
+`<hook-name>` is the key you declared in `claude/hooks/registry.json`. On Windows the
+hooks need `sh`, which Git for Windows provides.
+
+## When something is off
+
+`python3 claude/doctor.py` exits 1 and says what needs attention: a missing link, a
+conflict, a `hard rules import` that is `missing`, `unloadable` (its path has a raw space
+or a stray backslash) or `duplicated`, a live check that failed, or a pull that has failed
+for more than two weeks. `--fix` repairs the links and the import; a failing pull is yours
+to fix (the line `last pull` shows git's reason). On Windows, without Developer Mode
+`--fix` links nothing and says so.
+
+Per-machine state (when it last pulled, the last live check, the last error) lives in
+`~/.local/state/{{name}}/`, or in `$XDG_STATE_HOME/{{name}}/`, or in the folder named by
+`SKILLS_REPO_STATE_DIR`.
