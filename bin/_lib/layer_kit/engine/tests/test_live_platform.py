@@ -167,7 +167,11 @@ class SkillFusion(unittest.TestCase):
 
 
 class LinkedPlugin(unittest.TestCase):
-    """One session covering L4, L5, L6 and L7 with a hooks-only plugin linked in place."""
+    """One session covering L4, L5 and L7 with a hooks-only plugin linked in place.
+
+    There is no L6. It pinned that a skill linked by a SessionStart hook only shows up in the
+    next session, but that depends on where the session runs (a Claude Code cloud session lists
+    it at once), and nothing in the engine relies on either answer (#115)."""
 
     @classmethod
     def setUpClass(cls):
@@ -182,10 +186,6 @@ class LinkedPlugin(unittest.TestCase):
                 json.dump({"name": cls.plugin_name, "version": "0.0.1"}, handle)
 
             cls.marker = os.path.join(probe.root, "hook-runs.jsonl")
-            cls.late_skill = probe.name("l6")
-            write_skill(probe.source("l6"), cls.late_skill, "probe l6")
-            late_link = os.path.join(PERSONAL_SKILLS, cls.late_skill)
-            probe.personal_links.append(late_link)
             cls.system_text = probe.name("l7").upper()
             mark = os.path.join(plugin, "hooks", "mark.py")
             with open(mark, "w") as handle:
@@ -197,10 +197,8 @@ class LinkedPlugin(unittest.TestCase):
                         out.write(json.dumps({"event": event,
                                               "plugin_root": os.environ.get("CLAUDE_PLUGIN_ROOT")}) + "\\n")
                     if event == "SessionStart":
-                        if not os.path.lexists(%r):
-                            os.symlink(%r, %r)
                         print(json.dumps({"systemMessage": %r}))
-                    """) % (cls.marker, late_link, probe.source("l6"), late_link, cls.system_text))
+                    """) % (cls.marker, cls.system_text))
             os.chmod(mark, 0o755)
             # Through the engine's launcher, not the shebang: on Windows the shebang's
             # python3 is the Microsoft Store stub (#89).
@@ -243,10 +241,6 @@ class LinkedPlugin(unittest.TestCase):
 
     def test_l5_a_plugin_without_skills_adds_none(self):
         self.assertEqual([skill for skill in self.skills if skill.startswith(self.plugin_name + ":")], [])
-
-    def test_l6_a_link_created_at_session_start_waits_for_the_next_session(self):
-        # The skill list is built before SessionStart hooks finish.
-        self.assertNotIn(self.late_skill, self.skills)
 
     def test_l7_session_start_system_message_reaches_the_output(self):
         self.assertTrue(any(self.system_text in line for line in self.lines))
