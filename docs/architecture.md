@@ -60,7 +60,7 @@ The tree is an example. The workspace-native rules and the `workspace-guide` ski
 
 | Directory | Purpose |
 |-----------|---------|
-| `mesh/rules/` | Rules (`.mdc` files with frontmatter) that agents must follow. The workspace-native rules (identity, conventions, commit format, documentation language) sit directly in `mesh/rules/`; domain and client rules provided by layers are materialized into `_domains/` and `_clients/`. |
+| `mesh/rules/` | Rules (`.mdc` files with frontmatter) that agents must follow. The workspace-native rules (identity, conventions, commit format, documentation language, claims and evidence) sit directly in `mesh/rules/`; domain and client rules provided by layers are materialized into `_domains/` and `_clients/`. |
 | `mesh/skills/` | Reusable capabilities. Each skill has a `SKILL.md` with instructions the agent reads before performing a task. Workspace-native skills (such as `workspace-guide`) sit directly in `mesh/skills/`; layer skills are materialized into `_common/`, `_domains/` and `_clients/`. |
 | `mesh/commands/` | Agent command definitions (e.g., what happens when a user types `/add_project`). Includes `scripts/` with Python implementations for fuzzy matching. |
 | `mesh/prompts/` | Reusable prompt templates with `{{placeholders}}` for common tasks (PR review, debugging, feature planning). |
