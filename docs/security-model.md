@@ -4,7 +4,8 @@ How mAIcelium's PreToolUse hooks decide what an agent may write, and what they
 deliberately leave to other layers.
 
 The two hooks are `bin/hooks/guard_write.py` (Write, Edit, MultiEdit,
-NotebookEdit) and `bin/hooks/guard_bash.py` (Bash). Both delegate file decisions
+NotebookEdit) and `bin/hooks/guard_bash.py` (Bash, Cursor's `Shell` and Claude
+Code's `PowerShell`). Both delegate file decisions
 to one shared, standard-library-only module, `bin/hooks/_policy.py`.
 
 ## Threat model
@@ -235,6 +236,33 @@ that `Write` works on mounted repos, and its use is being measured.
 `Bash(ln:*)` and `Bash(rm:*)` are not pre-approved, so they go through Claude
 Code's permission prompt.
 
+### PowerShell
+
+Claude Code also has a `PowerShell` tool. On Windows it is on by default for
+claude.ai and Console accounts; on Linux, macOS and WSL it is opt-in
+(`CLAUDE_CODE_USE_POWERSHELL_TOOL=1`, with `pwsh` 7 or later on `PATH`). See
+Claude Code's tools reference. It sends its command in
+`tool_input.command` like Bash, and the matcher `Bash|Shell|PowerShell` sends it
+to `guard_bash` (#117). For that tool only, the command is first rewritten by
+`bin/hooks/_powershell.py` so the POSIX-shaped rules read it as PowerShell runs it:
+
+- one left-to-right pass reads the quotes as PowerShell does: inside single
+  quotes a backtick is literal; elsewhere it escapes the next character
+  (`` `.env `` is `.env`, and `` `" `` inside a string does not end it), and at
+  the end of a line it joins the next line;
+- here-string bodies (`@'…'@`, `@"…"@`) are data, like heredoc bodies;
+- a backslash is a path separator, not an escape (`sub\.env` is `sub/.env`);
+- command names are read in lower case (`ECHO` is `echo`).
+
+The same rules then apply: redirections, `tee`, force push, `rm -rf` and the
+rest. PowerShell's own forms are not read yet: `Set-Content`, `Out-File`,
+`Remove-Item -Recurse`, `New-Item -ItemType SymbolicLink`, `Copy-Item`,
+`[IO.File]::WriteAllText`, a nested `powershell -c` or `cmd /c`, and `$env:`
+variables in a target. A here-string or a quoted literal redirected to a
+protected name (`@'…'@ > .env`, `'K=v' > .env`) is read as program output, so it
+asks where Bash's `cat <<EOF > .env` denies. Cursor's `Shell` tool on Windows
+was not tested.
+
 ## Other security models on the same machine
 
 Several guard systems can run on one machine. They meet only through hook
@@ -265,7 +293,7 @@ workspace, the mAIcelium guards run with Cursor's tool names and payloads.
 The manual test in #49 (macOS, 2026-11-22) confirmed that:
 - the write guard gets the target path from Cursor's `Write` payload, so the
   `.env` and outside-the-roots rules deny as in Claude Code;
-- the Bash guard runs on Cursor's `Shell` tool (matcher `Bash|Shell`).
+- the Bash guard runs on Cursor's `Shell` tool (matcher `Bash|Shell|PowerShell`).
 
 Cursor's own limits also apply:
 - there is no hook before a file edit, only `preToolUse` and `afterFileEdit`;
