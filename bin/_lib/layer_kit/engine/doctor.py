@@ -54,7 +54,7 @@ def diagnose(repo_root, home, state_dir):
         "pull": global_links.load_state(state_dir, PULL).get("status"),
         "live": global_links.load_state(state_dir, LIVE),
         "last_error": _last_line(last_error) if os.path.exists(last_error) else None,
-        "hard_rules": "ok" if _hard_rules_import_lines(repo_root, home) else "missing",
+        "hard_rules": _hard_rules_state(repo_root, home),
     }
 
 
@@ -81,7 +81,7 @@ def format_report(diagnosis):
                              else "missing " + ", ".join(diagnosis["missing_links"])),
         "conflicts: %s" % (", ".join(diagnosis["conflicts"]) or "none"),
         "manual registrations of delivered hooks: %s" % (", ".join(diagnosis["legacy"]) or "none"),
-        "hard rules import: %s" % diagnosis["hard_rules"],
+        "hard rules import: %s%s" % (diagnosis["hard_rules"], HARD_RULES_HINTS.get(diagnosis["hard_rules"], "")),
         "last pull: %s" % (diagnosis["pull"] or "never"),
         "last live check: %s" % ("%s %s" % (live["version"], "passed" if live.get("passed") else "FAILED")
                                  if live else "never"),
@@ -92,6 +92,10 @@ def format_report(diagnosis):
     return "\n".join(lines)
 
 
+HARD_RULES_HINTS = {
+    "unloadable": " (its path has \\, which Claude Code does not load; --fix rewrites it)",
+    "duplicated": " (imported more than once; --fix keeps one)",
+}
 NO_SYMLINK_PRIVILEGE = (
     "nothing linked: Windows refused to create a symbolic link, and the plugin and the "
     "skills are symbolic links. Turn on Developer Mode (Settings > System > For "
@@ -133,9 +137,9 @@ def fix(repo_root, home, state_dir):
         removed = _retire_legacy(path, _delivered_scripts(repo_root))
         if removed:
             actions.append("removed %d manual hook registration(s) from %s (backup kept)" % (removed, path))
-    if not _hard_rules_import_lines(repo_root, home):
-        _add_hard_rules_import(repo_root, home)
-        actions.append("imported the hard rules in %s" % _claude_md(home))
+    hard_rules = _fix_hard_rules(repo_root, home)
+    if hard_rules:
+        actions.append(hard_rules)
     return actions
 
 
@@ -260,9 +264,18 @@ def _read_lines(path):
         return []
 
 
+def render_import(target, home, separator=os.sep):
+    """The import line for `target`: from `~` when it is under `home`, and always with `/`.
+    Claude Code keeps a line whose path has `\\` as plain text, so it must never carry one."""
+    if target.startswith(home + separator):
+        target = "~" + target[len(home):]
+    return "@" + target.replace(separator, "/")
+
+
 def _imports_hard_rules(line, repo_root, home):
-    """True when `line` is an `@` import whose path, `~` read as `home`, is this repo's hard rules."""
-    text = line.strip()
+    """True when `line` is an `@` import of this repo's hard rules in any form the doctor ever
+    wrote: `\\` read as `/` and `~` as `home`. Whether Claude Code loads it is `_loads`."""
+    text = line.strip().replace("\\", "/")
     if not text.startswith("@"):
         return False
     target = text[1:]
@@ -271,8 +284,36 @@ def _imports_hard_rules(line, repo_root, home):
     return os.path.realpath(target) == _hard_rules_path(repo_root)
 
 
+def _loads(line):
+    return "\\" not in line
+
+
 def _hard_rules_import_lines(repo_root, home):
     return [line for line in _read_lines(_claude_md(home)) if _imports_hard_rules(line, repo_root, home)]
+
+
+def _hard_rules_state(repo_root, home):
+    lines = _hard_rules_import_lines(repo_root, home)
+    if not lines:
+        return "missing"
+    if not any(_loads(line) for line in lines):
+        return "unloadable"
+    return "ok" if len(lines) == 1 else "duplicated"
+
+
+def _fix_hard_rules(repo_root, home):
+    state = _hard_rules_state(repo_root, home)
+    if state == "missing":
+        _add_hard_rules_import(repo_root, home)
+        return "imported the hard rules in %s" % _claude_md(home)
+    if state != "ok":
+        _rewrite_hard_rules_import(repo_root, home)
+        return "rewrote the hard rules import in %s (backup kept)" % _claude_md(home)
+    return None
+
+
+def _canonical_import(repo_root, home):
+    return render_import(_hard_rules_path(repo_root), os.path.realpath(home)) + "\n"
 
 
 def _write_with_backup(path, lines):
@@ -287,14 +328,21 @@ def _write_with_backup(path, lines):
 def _add_hard_rules_import(repo_root, home):
     path = _claude_md(home)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    target = _hard_rules_path(repo_root)
-    real_home = os.path.realpath(home)
-    if target.startswith(real_home + os.sep):
-        target = "~" + target[len(real_home):]
     lines = _read_lines(path)
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += "\n"
-    _write_with_backup(path, lines + ["@%s\n" % target])
+    _write_with_backup(path, lines + [_canonical_import(repo_root, home)])
+
+
+def _rewrite_hard_rules_import(repo_root, home):
+    """Keep one import: the first that loads, else the first found rewritten in place with `/`."""
+    path = _claude_md(home)
+    lines = _read_lines(path)
+    found = [index for index, line in enumerate(lines) if _imports_hard_rules(line, repo_root, home)]
+    keep = next((index for index in found if _loads(lines[index])), found[0])
+    if not _loads(lines[keep]):
+        lines[keep] = _canonical_import(repo_root, home)
+    _write_with_backup(path, [line for index, line in enumerate(lines) if index == keep or index not in found])
 
 
 def _remove_hard_rules_import(repo_root, home):
