@@ -20,6 +20,8 @@ TOOL_NAME = "PowerShell"
 # An opening here-string: @' or @" as the last thing on its line.
 _HERE_OPEN = re.compile(r"@(['\"])[ \t\r]*$")
 _CONTINUATION = re.compile(r"`\r?\n")
+# A complete quoted string on one line ('...' literal, "..." with ` escapes).
+_QUOTED = re.compile(r"'[^']*'|\"(?:`.|[^\"`])*\"")
 # A command position: the start of a line or a command after | ; & or (.
 _COMMAND_WORD = re.compile(r"(^|[|;&(])([ \t]*)([A-Za-z][\w.-]*)", re.MULTILINE)
 
@@ -43,7 +45,9 @@ def drop_here_strings(cmd):
                 out.append(prefix + quote + quote + body_end[2:])
                 pending = None
             continue
-        opening = _HERE_OPEN.search(line)
+        # Look for the opener with complete strings blanked, so '@' or "@"
+        # at the end of a line is read as the string it is.
+        opening = _HERE_OPEN.search(_QUOTED.sub(lambda m: "_" * len(m.group(0)), line))
         if opening:
             pending = (line[: opening.start()], opening.group(1))
             continue

@@ -84,6 +84,25 @@ def test_powershell_here_string_bodies_are_data(tmp_path, command):
     assert _powershell(command, tmp_path) is None
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "$p = $mail -split '@'\necho K=v > .env",
+        '$p = $mail -split "@"\necho K=v > .env',
+    ],
+)
+def test_a_quoted_at_sign_does_not_open_a_here_string(tmp_path, command):
+    """'@' at the end of a line is a string, not a here-string: the next line
+    is still a command."""
+    assert _powershell(command, tmp_path) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo K=v > sub\\.env", "ECHO K=v > .env"])
+def test_cursor_shell_is_not_rewritten_as_powershell(tmp_path, command):
+    payload = {"tool_name": "Shell", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    assert _decision(_run_hook(GUARD_BASH, payload, env={"MAICELIUM_ROOT": str(tmp_path)})) != "deny"
+
+
 def test_bash_keeps_reading_a_backslash_as_an_escape(tmp_path):
     payload = {"tool_name": "Bash", "tool_input": {"command": "echo K=v > sub\\.env"}, "cwd": str(tmp_path)}
     assert _decision(_run_hook(GUARD_BASH, payload, env={"MAICELIUM_ROOT": str(tmp_path)})) is None

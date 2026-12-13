@@ -252,7 +252,10 @@ The same rules then apply: redirections, `tee`, force push, `rm -rf` and the
 rest. PowerShell's own forms are not read yet: `Set-Content`, `Out-File`,
 `Remove-Item -Recurse`, `New-Item -ItemType SymbolicLink`, `Copy-Item`,
 `[IO.File]::WriteAllText`, a nested `powershell -c` or `cmd /c`, and `$env:`
-variables in a target. Cursor's `Shell` tool on Windows was not tested.
+variables in a target. A here-string or a quoted literal redirected to a
+protected name (`@'…'@ > .env`, `'K=v' > .env`) is read as program output, so it
+asks where Bash's `cat <<EOF > .env` denies. Cursor's `Shell` tool on Windows
+was not tested.
 
 ## Other security models on the same machine
 
@@ -284,7 +287,7 @@ workspace, the mAIcelium guards run with Cursor's tool names and payloads.
 The manual test in #49 (macOS, 2026-11-22) confirmed that:
 - the write guard gets the target path from Cursor's `Write` payload, so the
   `.env` and outside-the-roots rules deny as in Claude Code;
-- the Bash guard runs on Cursor's `Shell` tool (matcher `Bash|Shell`).
+- the Bash guard runs on Cursor's `Shell` tool (matcher `Bash|Shell|PowerShell`).
 
 Cursor's own limits also apply:
 - there is no hook before a file edit, only `preToolUse` and `afterFileEdit`;
