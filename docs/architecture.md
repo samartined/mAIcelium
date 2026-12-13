@@ -41,10 +41,10 @@ graph TD
     Skills --> Common["_common/"]
     Skills --> Clients["_clients/"]
     Skills --> Domains["_domains/"]
+    Skills --> WorkspaceGuide["workspace-guide/ (native)"]
 
     Common --> CodeReview["structured-code-review/"]
     Common --> Planning["planning/"]
-    Common --> WorkspaceGuide["workspace-guide/"]
     Common --> GitWorkflow["git-workflow/"]
     Common --> Testing["testing/"]
     Common --> Documentation["documentation/"]
@@ -54,12 +54,14 @@ graph TD
     Domains --> DevOps["devops/"]
 ```
 
+The tree is an example. The workspace-native rules and the `workspace-guide` skill live directly in `mesh/rules/` and `mesh/skills/`; the content under `_common/`, `_domains/` and `_clients/` comes from the mesh layers registered in `WORKSPACE.md` (see [Mesh layers](#mesh-layers)), so its names depend on them.
+
 ### What each directory does
 
 | Directory | Purpose |
 |-----------|---------|
-| `mesh/rules/` | Rules (`.mdc` files with frontmatter) that agents must follow: coding standards, commit conventions, security checklists, architecture principles. Domain rules live in `_domains/`. |
-| `mesh/skills/` | Reusable capabilities. Each skill has a `SKILL.md` with instructions the agent reads before performing a task. |
+| `mesh/rules/` | Rules (`.mdc` files with frontmatter) that agents must follow. The workspace-native rules (identity, conventions, commit format, documentation language) sit directly in `mesh/rules/`; domain and client rules provided by layers are materialized into `_domains/` and `_clients/`. |
+| `mesh/skills/` | Reusable capabilities. Each skill has a `SKILL.md` with instructions the agent reads before performing a task. Workspace-native skills (such as `workspace-guide`) sit directly in `mesh/skills/`; layer skills are materialized into `_common/`, `_domains/` and `_clients/`. |
 | `mesh/commands/` | Agent command definitions (e.g., what happens when a user types `/add_project`). Includes `scripts/` with Python implementations for fuzzy matching. |
 | `mesh/prompts/` | Reusable prompt templates with `{{placeholders}}` for common tasks (PR review, debugging, feature planning). |
 | `mesh/mcp/` | **Symlink** to an external MCP definitions directory registered in `WORKSPACE.md` under `mcp_source:`. Its `*.json` files are IDE-agnostic MCP server definitions. `sync_symlinks.py` merges them into `.mcp.json`, `.cursor/mcp.json`, and `.agents/mcp.json`. The external directory is pluggable via `bin/add_mcp_source.py` / `bin/remove_mcp_source.py` and is never tracked by this workspace's git. |
@@ -81,12 +83,13 @@ Cursor scans `.cursor/rules/` for rule files and `.cursor/skills-cursor/` for sk
 
 ```
 .cursor/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
-.cursor/rules/coding-standards.mdc   → ../../mesh/rules/_domains/software/coding-standards.mdc
+.cursor/rules/domain--software--coding-standards.mdc → ../../mesh/rules/_domains/software/coding-standards.mdc
+.cursor/rules/acme--style-guide.mdc  → ../../mesh/rules/_clients/acme/style-guide.mdc
 .cursor/skills-cursor/structured-code-review → ../../mesh/skills/_common/structured-code-review
 .cursor/skills-cursor/planning       → ../../mesh/skills/_common/planning
 ```
 
-When a project is plugged in, its rules and skills are also symlinked with a prefix:
+Domain rules are named `domain--<domain>--<file>.mdc` and client rules `<client>--<file>.mdc`; skills use one flat namespace (see below). When a project is plugged in, its rules and skills are also symlinked with a prefix:
 
 ```
 .cursor/rules/my-api--eslint-rules.mdc  → /home/user/dev/my-api/.cursor/rules/eslint-rules.mdc
@@ -95,22 +98,24 @@ When a project is plugged in, its rules and skills are also symlinked with a pre
 
 ### Claude Code
 
-Claude Code consumes the mesh through two complementary channels.
+Claude Code consumes the mesh through three channels: skills, rules and the generated project context.
 
 **Skills — native discovery via symlinks.** Claude Code scans `.claude/skills/` for skill directories, exactly as Cursor scans `.cursor/skills-cursor/`. mAIcelium reflects the same flat namespace there:
 
 ```
 .claude/skills/structured-code-review → ../../mesh/skills/_common/structured-code-review
-.claude/skills/devops--terraform    → ../../mesh/skills/_domains/devops/terraform-workflow
+.claude/skills/devops--terraform-workflow → ../../mesh/skills/_domains/devops/terraform-workflow
 .claude/skills/acme--jira-workflow → ../../mesh/skills/_clients/acme/jira-workflow
 .claude/skills/my-api--testing      → /home/user/dev/my-api/.cursor/skills/testing/
 ```
+
+The same flat names are used in `.cursor/skills-cursor/` and `.agents/skills/`: a native skill and a `_common` skill keep their folder name, a nested domain (a folder under `_domains/` without a `SKILL.md`) gives `<domain>--<child folder>`, a flat domain (the folder has a `SKILL.md`) is linked as `<domain>` plus `<domain>--<child>` for each child that has its own `SKILL.md`, and a client skill gives `<client>--<skill>`.
 
 This is what makes a mesh skill *discoverable by description* in Claude Code — the agent gets the skill listed without having to browse `mesh/` by hand. The reflection is deliberately **workspace-local**: never `~/.claude/skills/`, which is the global personal scope and would leak workspace skills into every unrelated project on the machine, with absolute links that break the "all symlinks are relative" invariant.
 
 **Rules — generated as native Claude Code rules.** Every sync copies the always tier into `.claude/rules/maicelium/`: each `mesh/rules/*.mdc` as `<rule>.md`, and each `mesh/rules/_domains/<d>/<r>.mdc` whose frontmatter does not say `alwaysApply: false` as `domain--<d>--<r>.md`, with the frontmatter dropped. Claude Code loads unscoped `.claude/rules/*.md` at launch and reloads them after compaction, so these rules no longer depend on the agent reading a file. They are real copies, not symlinks: a link resolving outside the workspace (a layer) is an external import that needs approval. The folder is gitignored and owned by the generator (`regenerate_claude_rules` in `bin/_lib/context.py`): files are rewritten only when their content changes, anything else in the folder is removed, and nothing outside it is touched. Client rules are not copied; they stay in the project's on-demand section.
 
-**Project rules — inlined into a generated context file.** Claude Code reads `CLAUDE.md` at the workspace root, which tells it:
+**Project rules and skills — a generated context file.** Claude Code reads `CLAUDE.md` at the workspace root, which tells it:
 
 1. Where the rules are: `./mesh/rules/`
 2. Where the skills are: `./mesh/skills/` (canonical source; `.claude/skills/` is its reflection)
@@ -125,7 +130,7 @@ Antigravity uses `.agents/` with per-file symlinks for rules, flattened skills, 
 ```
 .agents/rules/maicelium-identity.mdc → ../../mesh/rules/maicelium-identity.mdc
 .agents/skills/planning            → ../../mesh/skills/_common/planning
-.agents/skills/devops--terraform   → ../../../mesh/skills/_domains/devops/terraform-workflow
+.agents/skills/devops--terraform-workflow → ../../mesh/skills/_domains/devops/terraform-workflow
 .agents/workflows/add_project.md   → ../../mesh/commands/add_project.md
 .agents/projects/<name>/plans      → <repo>/.cursor/plans
 .agents/mcp.json                   (generated from mesh/mcp/*.json)
@@ -153,13 +158,17 @@ sequenceDiagram
 
     User->>Script: add_project.py my-api ~/dev/my-api
     Script->>FS: Create symlink projects/my-api → ~/dev/my-api
+    Script->>FS: Create .cursor/rules, .cursor/skills-cursor, .claude/skills, .agents/rules and .agents/skills if missing
     Script->>FS: Symlink project rules to .cursor/rules/my-api--*
     Script->>FS: Symlink project skills to .cursor/skills-cursor/my-api--* and .claude/skills/my-api--*
     Script->>WS: Add entry with name, path, timestamp
     Script->>Claude: Regenerate .claude/projects-context.md
     Script->>FS: Regenerate mAIcelium.code-workspace
+    Script->>FS: Update permissions.additionalDirectories in .claude/settings.local.json
     Script->>User: Done — project connected
 ```
+
+The project's data folders under `.agents/projects/my-api/` are linked by `sync_symlinks.py`, not by `add_project.py`.
 
 ### Unplugging a project
 
@@ -174,13 +183,14 @@ sequenceDiagram
     participant Claude as projects-context.md
 
     User->>Script: remove_project.py my-api
-    Script->>FS: Remove .cursor/rules/my-api--* symlinks
-    Script->>FS: Remove .cursor/skills-cursor/my-api--* and .claude/skills/my-api--* symlinks
+    Script->>FS: Remove my-api--* symlinks from .cursor/rules, .cursor/skills, .cursor/skills-cursor, .claude/skills, .agents/rules and .agents/skills
     Script->>FS: Remove projects/my-api symlink only
     Note over FS: Original repo at ~/dev/my-api is untouched
+    Script->>FS: Remove .agents/projects/my-api/
     Script->>WS: Remove entry from project list
     Script->>Claude: Regenerate .claude/projects-context.md
     Script->>FS: Regenerate mAIcelium.code-workspace
+    Script->>FS: Update permissions.additionalDirectories in .claude/settings.local.json
     Script->>User: Done — project disconnected
 ```
 
@@ -192,17 +202,39 @@ sequenceDiagram
 - Symlinks are broken (e.g., after moving the workspace)
 - You want to ensure everything is consistent
 
-It performs a full cleanup and recreation cycle:
+It first checks that symlinks can be created (if not, it exits with code 2 and a message about enabling Developer Mode on Windows). It then runs in two phases, because the second one reads what the first one writes into `mesh/`. Only dangling symlinks are removed; every link is recreated.
 
-1. Cleans broken symlinks in `.cursor/rules/`, `.cursor/skills-cursor/`, `.claude/skills/` and `.agents/skills/`
-2. Recreates global, domain, and client rule symlinks for Cursor and `.agents/`
-3. Recreates skill symlinks for Cursor (per-category), `.claude/skills/` and `.agents/skills/` (both flattened)
-4. Re-imports rules and skills from all currently plugged-in projects (project skills land in `.cursor/skills-cursor/` and `.claude/skills/`)
-5. Maps commands to `.agents/workflows/` and project data to `.agents/projects/`
-6. Mounts `mesh/mcp/` as a symlink to the directory registered under `mcp_source:` in `WORKSPACE.md` (or unmounts it when no source is registered), then generates MCP configs from `mesh/mcp/*.json` for all three IDEs
-7. Regenerates `.claude/projects-context.md` and the always-tier rule copies in `.claude/rules/maicelium/`
-8. Regenerates `mAIcelium.code-workspace`
-9. Removes legacy `.antigravity/` if present
+Phase 1 writes into `mesh/`:
+
+1. Removes dangling symlinks in `.cursor/rules/` and `.cursor/skills-cursor/`, and (up to three levels deep) in `mesh/layers/`, `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/`
+2. Materializes each layer registered under `mesh_layers:` (see [Mesh layers](#mesh-layers)): links `mesh/layers/<name>` to the registered path, then links the layer's skills and rules into `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/`. A real file or folder already in the way is reported as drift, and when two layers ship the same path the first registered wins with a `Layer collision` warning
+
+Phase 2 reflects `mesh/` outward:
+
+3. Recreates the rule symlinks (global, `domain--<domain>--<file>.mdc` and `<client>--<file>.mdc`) in `.cursor/rules/` and `.agents/rules/`, after removing dangling links from the latter
+4. Recreates the skill symlinks in `.cursor/skills-cursor/` and in `.claude/skills/` (dangling links removed first); both use the same flat names
+5. Re-imports rules, skills and data folders from all currently plugged-in projects: rules into `.cursor/rules/`, skills into `.cursor/skills-cursor/` and `.claude/skills/`, data folders into `.agents/projects/<name>/`
+6. Removes legacy `.antigravity/` if present, then recreates the flat skill symlinks in `.agents/skills/` (dangling links removed first)
+7. Maps `mesh/commands/*.md` to `.agents/workflows/`
+8. Mounts `mesh/mcp/` as a symlink to the directory registered under `mcp_source:` in `WORKSPACE.md` (or unmounts it when no source is registered)
+
+Finally it regenerates the files that are not part of the link plan:
+
+9. Writes `.mcp.json`, `.cursor/mcp.json` and `.agents/mcp.json` from `mesh/mcp/*.json`
+10. Regenerates `.claude/projects-context.md` and the always-tier rule copies in `.claude/rules/maicelium/`
+11. Appends a "Project-specific context" section to `CLAUDE.md` if it does not mention `projects-context.md` yet
+12. Regenerates `mAIcelium.code-workspace`
+13. Lists the real paths of mounted repos outside the workspace in `permissions.additionalDirectories` of `.claude/settings.local.json`, and records what it added in `.claude/maicelium-additional-dirs.json`
+
+Flags:
+
+| Flag | Effect |
+|------|--------|
+| `--fix-drift` | Converts layer-managed real files or folders into symlinks when their content matches the layer. Divergent ones are reported and left untouched |
+| `--dry-run` | Prints the action plan without changing anything. It cannot preview the reflections of a layer that is not materialized yet, because `mesh/` is read before phase 1 runs |
+| `--check-only` | Computes drift only: prints each drifted path to stderr and exits 1, or exits 0 when there is none |
+
+After a complete run it exits 3 if `WORKSPACE.md` has a `mesh_layers:` line but no layer could be read from it.
 
 ## The `mai` CLI (command router)
 
@@ -223,43 +255,39 @@ for the full verb table.
 
 ## Rules and skills taxonomy
 
+The tree below is an example. The names under `_domains/` and `_clients/`, and the skills under `_common/`, depend on the layers registered in `WORKSPACE.md`; the rules directly under `mesh/rules/` and the `workspace-guide` skill are workspace-native.
+
 ```mermaid
 graph TD
     Mesh["mesh/"] --> RulesDir["rules/"]
     Mesh --> SkillsDir["skills/"]
 
-    RulesDir --> Coding["coding-standards.mdc — Code quality"]
-    RulesDir --> Commits["commit-conventions.mdc — Conventional Commits"]
-    RulesDir --> Security["security-checklist.mdc — Pre-commit security"]
-    RulesDir --> Architecture["architecture-principles.mdc — Design guidelines"]
-    RulesDir --> WsConventions["workspace-conventions.mdc — Source of truth and naming"]
-    RulesDir --> DocLang["documentation-language.mdc — AI config and technical docs in English"]
     RulesDir --> Identity["maicelium-identity.mdc — Framework identity, safety and language"]
+    RulesDir --> WsConventions["workspace-conventions.mdc — Source of truth and naming"]
+    RulesDir --> Commits["commit-conventions.mdc — Conventional Commits"]
+    RulesDir --> DocLang["documentation-language.mdc — AI config and technical docs in English"]
+    RulesDir --> Claims["claims-and-evidence.mdc — Claims and evidence"]
+    RulesDir --> RulesDomains["_domains/ — Tech-stack rules (from a layer)"]
+    RulesDir --> RulesClients["_clients/ — Client rules (from a layer)"]
 
-    SkillsDir --> CommonDir["_common/ — Universal"]
-    SkillsDir --> ClientsDir["_clients/ — Per-client"]
-    SkillsDir --> DomainsDir["_domains/ — Tech stacks"]
+    RulesDomains --> Coding["software/coding-standards.mdc"]
+    RulesClients --> AcmeRule["acme/style-guide.mdc"]
 
-    CommonDir --> CR["structured-code-review"]
+    SkillsDir --> WG["workspace-guide — Native"]
+    SkillsDir --> CommonDir["_common/ — Universal (from a layer)"]
+    SkillsDir --> ClientsDir["_clients/ — Per-client (from a layer)"]
+    SkillsDir --> DomainsDir["_domains/ — Tech stacks (from a layer)"]
+
     CommonDir --> PL["planning"]
-    CommonDir --> WG["workspace-guide"]
-    CommonDir --> GW["git-workflow"]
-    CommonDir --> TE["testing"]
-    CommonDir --> DO["documentation"]
-    CommonDir --> DB["root-cause-debugging"]
-    CommonDir --> RF["refactoring"]
-    CommonDir --> SR["secure-code-review"]
-    DomainsDir --> CU["cursor"]
-    CU --> CW["cursor-workspace-migration"]
-
-    DomainsDir --> FR["frontend-react"]
+    CommonDir --> CR["structured-code-review"]
+    ClientsDir --> AcmeSkill["acme/jira-workflow"]
     DomainsDir --> BP["backend-python"]
-    DomainsDir --> DV["devops"]
+    DomainsDir --> DV["devops/terraform-workflow"]
 ```
 
 ### How rules work
 
-Rules are `.mdc` files (markdown with frontmatter) in `mesh/rules/`. Rules with `alwaysApply: true` in their frontmatter are injected automatically into every agent context. Domain-specific rules live in `mesh/rules/_domains/` (e.g., `software/coding-standards.mdc`).
+Rules are `.mdc` files (markdown with frontmatter) in `mesh/rules/`. Rules with `alwaysApply: true` in their frontmatter are injected automatically into every agent context. Domain-specific rules provided by a layer live in `mesh/rules/_domains/` (e.g., `software/coding-standards.mdc`).
 
 Rules are **prescriptive** — they tell the agent what it must do or avoid.
 
@@ -276,13 +304,14 @@ mesh/skills/_common/structured-code-review/
 
 ### Skill categories
 
+- **Directly under `mesh/skills/`** — Skills native to the workspace itself (e.g., `workspace-guide`).
 - **`_common/`** — Skills that apply to any project regardless of tech stack.
 - **`_clients/`** — Skills specific to a particular client or engagement.
 - **`_domains/`** — Skills tied to a technology (React, Python, DevOps, etc.).
 
 ## Mesh layers
 
-The built-in `mesh/` directory contains rules and skills that apply universally (global rules, domain rules, common skills). For context-specific knowledge — such as rules and skills tied to a particular engagement, domain, or organizational scope — you can use **mesh layers**: external git repos that the workspace assembles alongside the built-in mesh.
+The built-in `mesh/` directory contains the workspace-native rules and the `workspace-guide` skill. Everything else (universal and tech-stack skills, domain rules, and context-specific knowledge tied to a particular engagement or organizational scope) comes from **mesh layers**: external git repos that `sync_symlinks.py` materializes into `mesh/`.
 
 ### Layer structure and routing convention
 
@@ -318,11 +347,11 @@ The only "magic" tokens are `_common` and `_domains`. Anything that does not mat
 
 When two layers ship the same reflected path (the same `_common` skill, skill domain, domain rule, or client entry under a shared `client`), the layer listed first in `mesh_layers:` wins and every sync prints a `Layer collision` warning naming both layers. A skill domain (`skills/_domains/<sk>/`) is linked as one folder, so the losing layer contributes none of that domain's skills. To change the winner, reorder `mesh_layers:` or rename the entry in one layer.
 
-A single layer can mix all three buckets: `core` does (it carries `_common` and `_domains` only), `acme` does (it carries only flat client content). A future layer could mix `_common`, `_domains`, and flat client folders simultaneously.
+A single layer can mix all three buckets or carry just one (for example, only `_common` and `_domains`, or only flat client content).
 
 ### WORKSPACE.md
 
-Layers are declared in the `mesh_layers:` section of `WORKSPACE.md`. **A layer must be both physically present under `mesh/layers/<name>/` (or any path) and registered here. Without an entry, `sync_symlinks.py` ignores the layer entirely.**
+Layers are declared in the `mesh_layers:` section of `WORKSPACE.md`. **A layer must be registered here. Without an entry, `sync_symlinks.py` ignores the layer entirely.** On every sync, `mesh/layers/<name>` is created as a symlink to the registered `path`; a real directory already at `mesh/layers/<name>` is used as is when it is that path, and left untouched with a warning otherwise. A layer whose path does not exist is skipped with a warning.
 
 ```yaml
 mesh_layers:
@@ -332,7 +361,7 @@ mesh_layers:
   repo: https://github.com/org/mesh-my-layer  # optional, for documentation
 ```
 
-`name` identifies the layer. `client` is the namespace used for `_clients/<client>/` reflections; if omitted, it defaults to `name`. `path` may be absolute or relative to the workspace root.
+`name` identifies the layer. `client` is the namespace used for `_clients/<client>/` reflections; if omitted, it defaults to `name`. `path` may be absolute, start with `~`, or be relative to the workspace root.
 
 ### Adding a layer
 
@@ -340,7 +369,7 @@ mesh_layers:
 python3 bin/add_mesh_layer.py <name> <path> [--client <prefix>] [--repo <url>]
 ```
 
-This registers the layer in `WORKSPACE.md` and runs `sync_symlinks.py` to link its content into all IDEs.
+`<name>` and `<path>` may come in either order (or be given as `--name` and `--path`). The script registers the layer in `WORKSPACE.md` (an entry already there is not added twice) and runs `sync_symlinks.py`, which materializes the layer into `mesh/` and reflects it into `.cursor/`, `.claude/` and `.agents/`.
 
 ### Removing a layer
 
@@ -348,7 +377,7 @@ This registers the layer in `WORKSPACE.md` and runs `sync_symlinks.py` to link i
 python3 bin/remove_mesh_layer.py <name>
 ```
 
-Removes all `client--*` symlinks from `.cursor/` and `.agents/`, cleans the `WORKSPACE.md` entry, and regenerates the Claude Code context. The layer repo on disk is left untouched.
+Removes the layer's `<client>--*` symlinks from `.cursor/rules/`, `.cursor/skills-cursor/`, `.agents/rules/` and `.agents/skills/`, the symlinks under `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/` that point into the layer (and `_clients/<client>/` once empty), the `mesh/layers/<name>` symlink and the `WORKSPACE.md` entry. It then runs `sync_symlinks.py`, which drops the now-dangling links in `.claude/skills/` and regenerates `.claude/projects-context.md` and `.claude/rules/maicelium/`. The layer repo on disk is left untouched.
 
 ### Setting up on a new machine
 
@@ -369,24 +398,16 @@ python3 bin/add_mesh_layer.py acme mesh/layers/acme --client acme
 
 ### How layers are assembled
 
-At sync time, `sync_symlinks.py`:
-- Links `<layer>/rules/*.mdc` → `.cursor/rules/<client>--*.mdc` and `.agents/rules/<client>--*.mdc`
-- Links `<layer>/skills/*/` → `.cursor/skills-cursor/<client>--*/` and `.agents/skills/<client>--*/`
-- Includes layer content in `.claude/projects-context.md` for any project whose name matches the layer's `client`
+At sync time, `sync_symlinks.py` works in two steps:
+
+- **Materialization into `mesh/`:** `mesh/layers/<name>` points at the layer, and the layer's skills and rules are linked into `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/` following the routing table above. The links go through `mesh/layers/<name>`, so they stay valid if the layer's path changes.
+- **Reflection into the IDE folders**, the same as for native content: rules into `.cursor/rules/` and `.agents/rules/` (`domain--<domain>--<file>.mdc` and `<client>--<file>.mdc`), and skills into `.cursor/skills-cursor/`, `.claude/skills/` and `.agents/skills/` (`<skill>`, `<domain>--<skill>` and `<client>--<skill>`). Always-on domain rules are also copied into `.claude/rules/maicelium/`; client rules are not.
+
+`.claude/projects-context.md` includes the layer's rules and skills in the section of the project whose name matches the layer's `client`.
 
 ### Core layer — externalizing common and domain content
 
-The `_common` skills and `_domains` rules/skills that ship with `mesh/` can also be moved to a standalone layer repo. This makes them independently versionable and swappable, just like any other layer.
-
-When a layer holds content that mirrors the `mesh/` internal structure (`rules/_domains/`, `skills/_common/`, `skills/_domains/`), the simplest integration is to replace the corresponding directories in `mesh/` with symlinks pointing into the layer:
-
-```
-mesh/rules/_domains      → symlink → mesh/layers/core/rules/_domains/
-mesh/skills/_common/<x>  → symlink → mesh/layers/core/skills/_common/<x>/
-mesh/skills/_domains     → symlink → mesh/layers/core/skills/_domains/
-```
-
-`sync_symlinks.py` follows symlinks transparently, so no script changes are needed. The result is identical to having the content directly in `mesh/`.
+The `_common` skills and `_domains` rules and skills can live in a standalone layer repo, so they are independently versionable and swappable. Such a layer is registered like any other: it carries `skills/_common/`, `skills/_domains/` and `rules/_domains/`, and sync links its entries one by one into the matching `mesh/` folders (it creates those folders itself).
 
 What stays in `mesh/` regardless:
 
@@ -442,18 +463,22 @@ Unlike skills/rules — which are multi-source (many layers contribute) — MCP 
 
 ## Auto-generated files
 
-Several files and directories in the workspace are generated by scripts and should never be edited manually:
+Several files and directories in the workspace are generated by scripts and should not be edited by hand (`.claude/settings.local.json` is the exception: sync manages only its `additionalDirectories` entries):
 
 | File / Directory | Generated by | Purpose |
 |-----------------|-------------|---------|
 | `WORKSPACE.md` | `add_project.py`, `remove_project.py`, `add_mesh_layer.py`, `remove_mesh_layer.py`, `add_mcp_source.py`, `remove_mcp_source.py` | Lists active projects, registered layers, and the current MCP source |
 | `mesh/mcp` | `sync_symlinks.py` (driven by `mcp_source:` in WORKSPACE.md) | Symlink to the external MCP definitions directory |
-| `.claude/projects-context.md` | `_lib/context.py` → `regenerate_claude_context()` | Inlines rules and skills of active projects for Claude Code |
+| `mesh/layers/<name>`, and the layer entries in `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/` | `sync_symlinks.py` (driven by `mesh_layers:` in WORKSPACE.md) | Symlinks that materialize registered layers into `mesh/` |
+| `.claude/projects-context.md` | `_lib/context.py` → `regenerate_claude_context()` | Rules of active projects (inlined) and an index of their skills, for Claude Code |
 | `.claude/rules/maicelium/*.md` | `_lib/context.py` → `regenerate_claude_rules()` | Workspace and always-on domain rules, loaded natively by Claude Code |
+| `.claude/skills/` | `sync_symlinks.py`, `add_project.py` | Flat skill symlinks from `mesh/` and plugged-in projects, discovered natively by Claude Code |
+| `.claude/settings.local.json`, `.claude/maicelium-additional-dirs.json` | `_lib/context.py` → `regenerate_claude_local_settings()` (called by `sync_symlinks.py`, `add_project.py`, `remove_project.py`) | Real paths of mounted repos in `permissions.additionalDirectories`, and the list of entries the generator added so a later run removes only those. Other keys and your own entries are kept |
+| `.claude/hook-failures.log` | the guard hooks | Log of hook failures (the hooks fail closed) |
 | `.cursor/rules/`, `.cursor/skills-cursor/` | `sync_symlinks.py` | Per-file symlinks from `mesh/` for Cursor |
 | `.agents/` | `sync_symlinks.py` | Rules, skills, workflows, project data, and MCP for Antigravity |
 | `.mcp.json`, `.cursor/mcp.json`, `.agents/mcp.json` | `sync_symlinks.py` | MCP server configs generated from `mesh/mcp/*.json` |
-| `mAIcelium.code-workspace` | `_lib.py` → `_regenerate_workspace_file()` | Multi-root VS Code workspace file |
+| `mAIcelium.code-workspace` | `_lib/context.py` → `regenerate_workspace_file()` | Multi-root VS Code workspace file |
 
 ## Fuzzy matching
 
@@ -479,12 +504,12 @@ The `/git_backup` agent command supports both modes (normal and separated) autom
 
 ## Security model
 
-- **PreToolUse hooks (claude):** two hooks run before every tool call; both delegate file decisions to the shared, stdlib-only `bin/hooks/_policy.py`. The full model is in [`security-model.md`](security-model.md).
-  - `bin/hooks/guard_write.py` (Write, Edit, MultiEdit, NotebookEdit) is the write-scope boundary. A write is allowed only when its **resolved** path falls under a write root: the workspace, the repos mounted under `projects/`, `mesh/layers/` and `mesh/mcp`, `~/.claude/plans/`, the project's auto-memory, the session scratchpad and plain temp directories. Inside the roots, name rules deny `.env*`, `.git` internals, lockfiles and auto-generated workspace files, and **ask** for agent settings, key material and the guard files themselves.
-  - `bin/hooks/guard_bash.py` is a **best-effort speed-bump** for destructive shell commands (e.g., `rm -rf /`, `git push --force` to `main`). It skips heredoc bodies and quoted phrases, which are data, and routes every redirection and `tee` target through the same write policy. It is **not a security boundary**: a program the agent runs can still write anywhere the user can.
+- **PreToolUse hooks:** two hooks are wired in `.claude/settings.json`, each for the tools its matcher names, and both delegate file decisions to the shared, stdlib-only `bin/hooks/_policy.py`. Claude Code runs them natively. Cursor runs them too, through its import of Claude Code hooks, and there every `ask` becomes a deny because Cursor does not enforce confirmation on that hook; Antigravity runs none. The full model is in [`security-model.md`](security-model.md).
+  - `bin/hooks/guard_write.py` (matcher `Write|Edit|MultiEdit|NotebookEdit`) is the write-scope boundary. A write is allowed only when its **resolved** path falls under a write root: the workspace, the repos mounted under `projects/`, `mesh/layers/` and `mesh/mcp`, `~/.claude/plans/`, the project's auto-memory, the session scratchpad and plain temp directories. Inside the roots, name rules deny `.env*`, `.git` internals, lockfiles and auto-generated workspace files, and **ask** for agent settings, key material and the guard files themselves.
+  - `bin/hooks/guard_bash.py` (matcher `Bash|Shell`) is a **best-effort speed-bump** for destructive shell commands (e.g., `rm -rf /`, `git push --force` to `main`). It skips heredoc bodies and quoted phrases, which are data, and routes every redirection and `tee` target through the same write policy. It is **not a security boundary**: a program the agent runs can still write anywhere the user can.
   - Both hooks **fail closed**: invalid input or any unexpected exception is a deny, logged to `.claude/hook-failures.log`.
 - Agents write inside the workspace and the repos it mounts. This write-scope constraint, enforced by `guard_write.py` and human review of `ask` decisions, is the actual security boundary, not `guard_bash.py`.
-- Agents must **never modify** `.cursor/`, `.claude/`, or `.agents/` — these are auto-generated.
+- Agents must **never write** to the generated paths: `.cursor/`, `.agents/`, `.claude/skills/`, `.claude/rules/maicelium/`, `.claude/projects-context.md`, `WORKSPACE.md` and `mAIcelium.code-workspace`. `guard_write.py` denies them. `.claude/settings.json` and `.claude/commands/` are tracked and maintained by hand; a change to a `.claude/settings*.json` file asks for confirmation.
 - Scripts **never run** `rm -rf` on symlink targets — only the symlink is removed.
 - `.claude/settings.json` defines allowed bash operations including `python3 mesh/commands/scripts/*` and wires the protection hooks.
 - The `.gitignore` excludes `projects/` (contains user-specific symlinks), `WORKSPACE.md` (dynamic state), `repos/_registry.yaml` (contains local paths), `.claude/projects-context.md` (auto-generated), and `bin/.git-alias.sh` (contains local paths).
