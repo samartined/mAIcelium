@@ -35,6 +35,11 @@ LOCK = "maintenance.lock"
 PULL = "pull.json"
 LIVE = "live_check.json"
 DETAIL_LIMIT = 200
+# `offline` is also a laptop without a network, so only a failure this old is worth saying:
+# by then a refused key or a moved remote is the likelier cause.
+STALE_AFTER_SECONDS = 14 * 86400
+# Results reached only after a fetch worked; they end a run of failures.
+FETCHED = {"current", "ahead", "diverged", "updated", "skipped: merge refused"}
 # ssh clients git does not drive with OpenSSH options (ssh.variant in git-config), plus
 # `simple`, the variant that takes no options at all.
 NOT_OPENSSH = {"plink", "putty", "tortoiseplink", "simple"}
@@ -189,10 +194,34 @@ def run(repo_root, skills_dir, state_dir, claude_version, run_live_checks, now=t
             summary["pull"], detail = pull_with_detail(repo_root, environ)
         except Exception as error:
             summary["pull"], detail = "error: %s" % error, None
-        global_links.save_state(state_dir, PULL, {"status": summary["pull"], "detail": detail, "at": now()})
+        moment = now()
+        failing_since = _failing_since(summary["pull"], global_links.load_state(state_dir, PULL), moment)
+        global_links.save_state(state_dir, PULL, {
+            "status": summary["pull"], "detail": detail, "at": moment, "failing_since": failing_since,
+        })
         global_links.sync(repo_root, skills_dir, state_dir, exclude=global_links.load_exclusions(repo_root))
         summary["live_check"] = _live_check(state_dir, claude_version, run_live_checks, now)
     return summary
+
+
+def _failing_since(status, previous, moment):
+    """When the current run of failed fetches began: set by the first `offline`, kept through
+    runs that did not fetch (skipped, an error), cleared by any fetch that worked."""
+    if status in FETCHED:
+        return None
+    if status == "offline":
+        return previous.get("failing_since") or moment
+    return previous.get("failing_since")
+
+
+def stale_days(pull_state):
+    """Whole days between the first and the latest failed run, when past STALE_AFTER_SECONDS;
+    else None. Measured to the latest run, not to now: a machine left off after one failure
+    has not been failing, it has not been trying."""
+    since, latest = pull_state.get("failing_since"), pull_state.get("at")
+    if pull_state.get("status") != "offline" or not since or not latest or latest - since <= STALE_AFTER_SECONDS:
+        return None
+    return int((latest - since) // 86400)
 
 
 def _live_check(state_dir, claude_version, run_live_checks, now):

@@ -209,6 +209,30 @@ class LeavesItAlone(MaintenanceCase):
             failed = subprocess.CompletedProcess([], 128, "", stderr)
             self.assertEqual(maintenance._fetch_failure(lambda *args: failed), cause, case)
 
+    def run_at(self, moment):
+        return maintenance.run(
+            self.clone, self.skills_dir, self.state, claude_version=lambda: None,
+            run_live_checks=lambda: (True, "ok"), now=lambda: moment,
+        )
+
+    def pull_state(self):
+        return maintenance.global_links.load_state(self.state, maintenance.PULL)
+
+    def test_failing_pulls_remember_when_they_started_failing(self):
+        address = git(self.clone, "remote", "get-url", "origin")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+        self.run_at(1000.0)
+        self.run_at(2000.0)
+        self.assertEqual(self.pull_state()["failing_since"], 1000.0)
+        with open(os.path.join(self.clone, "skills", "_common", "alpha", "SKILL.md"), "a") as handle:
+            handle.write("local edit\n")
+        self.assertEqual(self.run_at(3000.0)["pull"], "skipped: local changes")
+        self.assertEqual(self.pull_state()["failing_since"], 1000.0)
+        git(self.clone, "checkout", "--", ".")
+        git(self.clone, "remote", "set-url", "origin", address)
+        self.assertEqual(self.run_at(4000.0)["pull"], "current")
+        self.assertIsNone(self.pull_state().get("failing_since"))
+
     def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))

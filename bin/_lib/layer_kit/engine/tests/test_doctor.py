@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,6 +96,19 @@ class Diagnose(DoctorCase):
     def test_the_reason_a_pull_failed_is_reported(self):
         doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "detail": "Permission denied (publickey)."})
         self.assertIn("last pull: offline (Permission denied (publickey).)", doctor.format_report(self.diagnose()))
+
+    def test_a_pull_failing_for_two_weeks_needs_attention(self):
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 15 * 86400, "at": time.time()})
+        diagnosis = self.diagnose()
+        self.assertFalse(doctor.healthy(diagnosis))
+        self.assertIn("failing for 15 days", doctor.format_report(diagnosis))
+
+    def test_a_pull_failing_for_a_day_is_only_offline(self):
+        self.fix()
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 86400, "at": time.time()})
+        diagnosis = self.diagnose()
+        self.assertTrue(doctor.healthy(diagnosis), doctor.format_report(diagnosis))
+        self.assertNotIn("failing for", doctor.format_report(diagnosis))
 
     def test_a_live_tree_off_main_is_reported(self):
         self.fix()
