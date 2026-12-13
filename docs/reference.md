@@ -315,7 +315,7 @@ All scripts live in `bin/` and are executed from the workspace root.
 | `hooks/guard_bash.py` | Best-effort PreToolUse guard for destructive shell commands; checks redirection and `tee` targets with the write policy (defense-in-depth, not a security barrier; fails closed). See [security-model.md](security-model.md) | — |
 | `hooks/guard_write.py` | PreToolUse write-scope boundary for Write, Edit, MultiEdit and NotebookEdit: write roots plus name rules (fails closed). See [security-model.md](security-model.md) | — |
 | `hooks/_policy.py` | Shared, stdlib-only write policy used by both hooks (`decide()`) | — |
-| `hooks/_powershell.py` | Rewrites a command from Claude Code's PowerShell tool so `guard_bash`'s rules read it (here-strings, backtick continuations, backslash paths, command-name case) | — |
+| `hooks/_powershell.py` | Rewrites a command from Claude Code's PowerShell tool so `guard_bash`'s rules read it (quotes, escapes, here-strings, backslash paths, command-name case), and names what its cmdlets write, link or remove | — |
 | `add_mesh_layer.py` | Register a mesh layer in `WORKSPACE.md` and sync | `python3 bin/add_mesh_layer.py <path> <name> [--client CLIENT] [--repo URL]` |
 | `remove_mesh_layer.py` | Remove a mesh layer from `WORKSPACE.md` and clean up its materializations | `python3 bin/remove_mesh_layer.py <name>` |
 | `add_mcp_source.py` | Register an external MCP source in `WORKSPACE.md` and sync | `python3 bin/add_mcp_source.py <path> [--repo URL]` |
