@@ -233,6 +233,43 @@ class LeavesItAlone(MaintenanceCase):
         self.assertEqual(self.run_at(4000.0)["pull"], "current")
         self.assertIsNone(self.pull_state().get("failing_since"))
 
+    DAY = 86400.0
+    START = 1_000_000.0  # a clock reading; 0.0 would read as "never"
+
+    def remote_gone(self):
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))
+
+    def local_change(self, present):
+        path = os.path.join(self.clone, "skills", "_common", "alpha", "SKILL.md")
+        if present:
+            with open(path, "a") as handle:
+                handle.write("local edit\n")
+        else:
+            git(self.clone, "checkout", "--", ".")
+
+    def test_two_failures_with_weeks_off_between_them_are_not_stale(self):
+        """Review of #102: the machine was off between them, so nothing was failing."""
+        self.remote_gone()
+        self.run_at(self.START)
+        self.run_at(self.START + 20 * self.DAY)
+        self.assertIsNone(maintenance.stale_days(self.pull_state()))
+
+    def test_two_failures_with_only_skipped_runs_between_them_are_not_stale(self):
+        self.remote_gone()
+        self.run_at(self.START)
+        self.local_change(True)
+        for day in (5, 10, 15):
+            self.assertEqual(self.run_at(self.START + day * self.DAY)["pull"], "skipped: local changes")
+        self.local_change(False)
+        self.run_at(self.START + 20 * self.DAY)
+        self.assertIsNone(maintenance.stale_days(self.pull_state()))
+
+    def test_failures_every_few_days_for_two_weeks_are_stale(self):
+        self.remote_gone()
+        for day in (0, 5, 10, 15):
+            self.run_at(self.START + day * self.DAY)
+        self.assertEqual(maintenance.stale_days(self.pull_state()), 15)
+
     def test_a_pull_that_works_again_drops_the_old_failure_detail(self):
         address = git(self.clone, "remote", "get-url", "origin")
         git(self.clone, "remote", "set-url", "origin", os.path.join(self.root, "missing.git"))

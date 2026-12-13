@@ -38,6 +38,9 @@ DETAIL_LIMIT = 200
 # `offline` is also a laptop without a network, so only a failure this old is worth saying:
 # by then a refused key or a moved remote is the likelier cause.
 STALE_AFTER_SECONDS = 14 * 86400
+# Failures further apart than this belong to different runs: a machine used less than weekly
+# never alarms, though doctor still shows why its last pull failed.
+FAILURE_GAP_SECONDS = 7 * 86400
 # Results reached only after a fetch worked; they end a run of failures.
 FETCHED = {"current", "ahead", "diverged", "updated", "skipped: merge refused"}
 # ssh clients git does not drive with OpenSSH options (ssh.variant in git-config), plus
@@ -195,33 +198,37 @@ def run(repo_root, skills_dir, state_dir, claude_version, run_live_checks, now=t
         except Exception as error:
             summary["pull"], detail = "error: %s" % error, None
         moment = now()
-        failing_since = _failing_since(summary["pull"], global_links.load_state(state_dir, PULL), moment)
-        global_links.save_state(state_dir, PULL, {
-            "status": summary["pull"], "detail": detail, "at": moment, "failing_since": failing_since,
-        })
+        failure_run = _failure_run(summary["pull"], global_links.load_state(state_dir, PULL), moment)
+        global_links.save_state(state_dir, PULL, dict(
+            {"status": summary["pull"], "detail": detail, "at": moment}, **failure_run))
         global_links.sync(repo_root, skills_dir, state_dir, exclude=global_links.load_exclusions(repo_root))
         summary["live_check"] = _live_check(state_dir, claude_version, run_live_checks, now)
     return summary
 
 
-def _failing_since(status, previous, moment):
-    """When the current run of failed fetches began: set by the first `offline`, kept through
-    runs that did not fetch (skipped, an error), cleared by any fetch that worked."""
+def _failure_run(status, previous, moment):
+    """The current run of failed fetches: `failing_since` when it began and `last_failure` its
+    latest failed fetch. A fetch that worked ends it; runs that did not fetch (skipped, an
+    error) keep it; a failure more than FAILURE_GAP_SECONDS after the previous one starts a new
+    one, since nothing was failing in between (the machine was off, or never reached a fetch)."""
+    since, last = previous.get("failing_since"), previous.get("last_failure")
     if status in FETCHED:
-        return None
-    if status == "offline":
-        return previous.get("failing_since") or moment
-    return previous.get("failing_since")
+        return {"failing_since": None, "last_failure": None}
+    if status != "offline":
+        return {"failing_since": since, "last_failure": last}
+    if since is None or last is None or moment - last > FAILURE_GAP_SECONDS:
+        since = moment
+    return {"failing_since": since, "last_failure": moment}
 
 
 def stale_days(pull_state):
-    """Whole days between the first and the latest failed run, when past STALE_AFTER_SECONDS;
-    else None. Measured to the latest run, not to now: a machine left off after one failure
-    has not been failing, it has not been trying."""
-    since, latest = pull_state.get("failing_since"), pull_state.get("at")
-    if pull_state.get("status") != "offline" or not since or not latest or latest - since <= STALE_AFTER_SECONDS:
+    """Whole days between the first and the latest failed fetch of the current run of failures,
+    when past STALE_AFTER_SECONDS; else None. Measured between failed fetches, not to now or to
+    the latest run: a machine left off, or only skipping, has not been failing."""
+    since, last = pull_state.get("failing_since"), pull_state.get("last_failure")
+    if pull_state.get("status") != "offline" or since is None or last is None or last - since <= STALE_AFTER_SECONDS:
         return None
-    return int((latest - since) // 86400)
+    return int((last - since) // 86400)
 
 
 def _live_check(state_dir, claude_version, run_live_checks, now):

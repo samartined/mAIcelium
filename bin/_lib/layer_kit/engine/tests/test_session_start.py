@@ -110,18 +110,18 @@ class ReportsMaintenance(StartCase):
         self.assertIsNone(self.start())
 
     def test_a_pull_failing_for_two_weeks_is_mentioned_once(self):
-        self.remember("pull.json", {"status": "offline", "failing_since": self.clock[0] - 15 * 86400, "at": self.clock[0]})
+        self.remember("pull.json", {"status": "offline", "failing_since": self.clock[0] - 15 * 86400, "last_failure": self.clock[0]})
         self.assertIn("15 days", self.start()["systemMessage"])
         self.assertIsNone(self.start())
 
     def test_one_failure_followed_by_weeks_without_a_run_says_nothing(self):
         """The machine was off, not failing: nothing tried the remote since that one failure."""
         moment = self.clock[0] - 15 * 86400
-        self.remember("pull.json", {"status": "offline", "failing_since": moment, "at": moment})
+        self.remember("pull.json", {"status": "offline", "failing_since": moment, "last_failure": moment})
         self.assertIsNone(self.start())
 
     def test_a_pull_failing_for_a_day_says_nothing(self):
-        self.remember("pull.json", {"status": "offline", "failing_since": self.clock[0] - 86400, "at": self.clock[0]})
+        self.remember("pull.json", {"status": "offline", "failing_since": self.clock[0] - 86400, "last_failure": self.clock[0]})
         self.assertIsNone(self.start())
 
     def test_a_diverged_repo_is_mentioned_once(self):

@@ -98,14 +98,14 @@ class Diagnose(DoctorCase):
         self.assertIn("last pull: offline (Permission denied (publickey).)", doctor.format_report(self.diagnose()))
 
     def test_a_pull_failing_for_two_weeks_needs_attention(self):
-        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 15 * 86400, "at": time.time()})
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 15 * 86400, "last_failure": time.time()})
         diagnosis = self.diagnose()
         self.assertFalse(doctor.healthy(diagnosis))
         self.assertIn("failing for 15 days", doctor.format_report(diagnosis))
 
     def test_a_pull_failing_for_a_day_is_only_offline(self):
         self.fix()
-        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 86400, "at": time.time()})
+        doctor.global_links.save_state(self.state, doctor.PULL, {"status": "offline", "failing_since": time.time() - 86400, "last_failure": time.time()})
         diagnosis = self.diagnose()
         self.assertTrue(doctor.healthy(diagnosis), doctor.format_report(diagnosis))
         self.assertNotIn("failing for", doctor.format_report(diagnosis))
