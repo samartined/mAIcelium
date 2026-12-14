@@ -95,6 +95,11 @@ def test_a_nested_bash_c_is_read_as_posix(tmp_path, command):
     assert _powershell(command, tmp_path) == "deny"
 
 
+def test_a_recursive_remove_item_inside_a_multiline_quote_is_still_read(tmp_path):
+    """Both readings of a quoted word that spans lines are judged, as for Bash."""
+    assert _powershell('Write-Host "a\nRemove-Item -Recurse C:\\\n"', tmp_path) == "deny"
+
+
 def test_pwsh_c_stays_unread(tmp_path):
     assert _powershell("pwsh -c 'Set-Content -Path .env -Value x'", tmp_path) is None
 

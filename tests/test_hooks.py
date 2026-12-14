@@ -2166,9 +2166,10 @@ def test_guard_bash_unknown_cd_leaves_unresolvable_targets_unjudged(tmp_path):
         # `|| exit` leaves the shell if the cd failed: afterwards the shell is in X.
         ("cd sub || exit 1; echo x > out.txt", None),
         ("cd sub || exit; echo x > out.txt", None),
-        ("cd sub || return 2\necho x > out.txt", None),
         ("cd {out} || exit 1; echo x > passwd", "mai add"),
-        # Any other || next to a cd leaves the directory unknown.
+        # Any other || next to a cd leaves the directory unknown. At top level
+        # `return` fails and the shell goes on.
+        ("cd sub || return 2\necho x > out.txt", "absolute path"),
         ("cd sub || echo failed; echo x > out.txt", "absolute path"),
         ("cd sub || exit 1 2; echo x > out.txt", "absolute path"),
     ],
@@ -2196,6 +2197,10 @@ def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
         # After &&, what follows runs only if the cd succeeded.
         ("cd {missing} && echo x > bin/hooks/guard_bash.py", False),
         ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", False),
+        # `return` does not leave a top-level shell; `cd X || exit 1 &` runs in
+        # a background subshell, so the directory never changes.
+        ("cd {missing} || return 1; rm bin/hooks/guard_write.py", True),
+        ("cd {missing} || exit 1 & rm bin/hooks/guard_bash.py", True),
         # Both directories inside the roots: allowed.
         ("cd sub; echo x > out.txt", False),
         # Inside one && chain the cd succeeded; after `;` b runs either way.
@@ -2428,9 +2433,20 @@ def test_guard_bash_nested_shell_deeper_than_three_is_denied():
 # ---------------------------------------------------------------------------
 
 
-def test_guard_bash_lines_inside_a_multiline_quote_are_data(tmp_path):
-    command = 'git commit -m "title\n\necho K=v > .env\n"'
-    assert _decision(_bash(command, tmp_path)) is None
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Both readings of a quoted word that spans lines are judged: the
+        # logical one and the per-line one, strictest wins.
+        'git commit -m "title\n\necho K=v > .env\n"',
+        "timeout 60 bash -c '\necho K=v > .env\n'",
+        "sudo -u x sh -c '\necho K=v > .env\n'",
+        "nohup bash -c '\necho K=v > .env\n' &",
+        "xargs sh -c '\necho K=v > .env\n'",
+    ],
+)
+def test_guard_bash_a_multiline_quote_is_also_read_line_by_line(tmp_path, command):
+    assert _is_block(_bash(command, tmp_path)), command
 
 
 def test_guard_bash_redirection_after_a_multiline_quote_is_read(tmp_path):

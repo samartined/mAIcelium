@@ -52,11 +52,12 @@ THREE LAYERS (see docs/security-model.md)
   the kernel does. Inside one && chain a cd succeeded; across ; a line
   break, & or || it may have failed, so what follows is judged from every
   directory the chain went through (strictest wins, at most 8).
-  ``cd X || exit`` leaves the shell in X. When the directory cannot be known
-  (``cd "$D"``, ``cd -``, pushd/popd, a cd joined by any other || or followed
-  by &), a plain relative redirection or tee target is denied with a hint to
-  write it as an absolute path; the directories known before stay candidates
-  for ``ln`` and the guard-file verbs.
+  ``cd X || exit`` (not in the background) leaves the shell in X. When the
+  directory cannot be known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined
+  by any other || or followed by &), a plain relative redirection or tee
+  target is denied with a hint to write it as an absolute path; the
+  directories known before stay candidates for ``ln`` and the guard-file
+  verbs.
 
 COVERED (common literal destructive cases — best-effort, NOT guaranteed
 false-positive-free or complete)
@@ -120,7 +121,8 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
     .env'``). Options that take a value (-o, +o, -O, +O, --rcfile,
     --init-file) are skipped with it. Nesting deeper than 3 is denied. A
     quoted word that spans lines is read as one word, so a multi-line
-    ``bash -c '...'`` is read too.
+    ``bash -c '...'`` is read too; every physical line is also read on its
+    own, as before, and the strictest decision wins.
 
 DOCUMENTED GAPS (not blocked — known best-effort limit)
 -------------------------------------------------------
@@ -517,12 +519,14 @@ def _logical_lines(code):
     return lines
 
 
-def _sequence(code):
+def _sequence(code, per_line=False):
     """Yield the command in order: ("pipeline", [stage tokens, ...]) and
     ("sep", operator) for && || ; & ( ), with "\\n" after every line. Lines
     that shlex cannot parse (unbalanced quotes) are skipped: this layer is a
-    speed-bump, and the pattern rules above still saw them."""
-    for line in _logical_lines(code):
+    speed-bump, and the pattern rules above still saw them. *per_line*
+    reads every physical line on its own, as before quoted words could span
+    lines."""
+    for line in code.split("\n") if per_line else _logical_lines(code):
         try:
             toks = _tokens(line)
         except ValueError:
@@ -548,9 +552,9 @@ def _sequence(code):
         yield "sep", "\n"
 
 
-def _pipelines(code):
+def _pipelines(code, per_line=False):
     """Yield each pipeline as a list of stages (lists of tokens)."""
-    for kind, value in _sequence(code):
+    for kind, value in _sequence(code, per_line):
         if kind == "pipeline":
             yield value
 
@@ -618,8 +622,8 @@ class _Stage:
         self.agent = agent or self.cmd in _AGENT_PRODUCERS
 
 
-def _stages(code):
-    for pipeline in _pipelines(code):
+def _stages(code, per_line=False):
+    for pipeline in _pipelines(code, per_line):
         yield [_Stage(st) for st in pipeline]
 
 
@@ -743,8 +747,10 @@ class _Context:
 #   * Inside one && chain a cd succeeded, or nothing after it ran: one
 #     directory. When the chain ends at ; a line break, & or ||, any cd of it
 #     may have failed, so what follows is judged from every directory the
-#     chain went through (option A). ``cd X || exit [n]`` and
-#     ``|| return [n]`` keep X: the shell does not go on when the cd fails.
+#     chain went through (option A). ``cd X || exit [n]`` keeps X: the shell
+#     does not go on when the cd fails (not ``|| return``, which does not
+#     leave a top-level shell, and not when the list is sent to the
+#     background with &).
 #   * The directory becomes unknown after a cd whose operand is not a literal,
 #     cd -, more than one operand, pushd, popd, and a cd joined to its
 #     neighbour by any other || or followed by &. Unknown never erases: the
@@ -800,21 +806,23 @@ def _after_cd(st, dirs, uncertain):
 
 
 def _leaves_on_failure(items, n):
-    """True if the item at *n* is ``||`` followed by ``exit [n]`` or
-    ``return [n]``: when what came before fails, the shell does not go on."""
+    """True if the item at *n* is ``||`` followed by ``exit [n]``, not sent to
+    the background: when what came before fails, the shell does not go on.
+    (``return`` does not leave a top-level shell, and ``cd X || exit 1 &``
+    runs in a background subshell.)"""
     if n + 1 >= len(items) or items[n] != ("sep", "||") or items[n + 1][0] != "pipeline":
         return False
     stages = items[n + 1][1]
-    if len(stages) != 1:
+    if len(stages) != 1 or (n + 2 < len(items) and items[n + 2] == ("sep", "&")):
         return False
     st = _Stage(stages[0])
-    return st.cmd in ("exit", "return") and len(st.args) <= 1
+    return st.cmd == "exit" and len(st.args) <= 1
 
 
-def _located_pipelines(code, ctx):
+def _located_pipelines(code, ctx, per_line=False):
     """Yield (stages, dirs) for every pipeline of *code*, with the directories
     its relative paths resolve against (a _Dirs)."""
-    items = list(_sequence(code))
+    items = list(_sequence(code, per_line))
     cur = chain = ctx.dirs
     saved, before = [], None
     for n, (kind, value) in enumerate(items):
@@ -1084,14 +1092,28 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None)
     """
     if ctx is None:
         ctx = _Context(_Dirs((_payload_cwd(payload),), False))
-    located = list(_located_pipelines(code, ctx))
-    out = _command_decisions(located, ws_root, policy)
-    out.extend(_nested_decisions(located, payload, ws_root, policy, ctx))
-    for tok, agent, dirs in _write_targets(located):
-        out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
-    if dialect is not None:
-        out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect))
+    out = []
+    for per_line in _readings(code):
+        located = list(_located_pipelines(code, ctx, per_line))
+        out.extend(_command_decisions(located, ws_root, policy))
+        if not per_line:
+            out.extend(_nested_decisions(located, payload, ws_root, policy, ctx))
+        for tok, agent, dirs in _write_targets(located):
+            out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
+        if dialect is not None:
+            out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect))
     return out
+
+
+def _readings(code):
+    """The readings of *code* to judge: the logical lines, and, when a quoted
+    word spans lines, also every physical line on its own (the reading before
+    quoted words could span lines). The strictest decision wins, so a quote
+    that spans lines never lowers a verdict; ``-c`` strings are read in the
+    logical reading only."""
+    if _logical_lines(code) == code.split("\n"):
+        return (False,)
+    return (False, True)
 
 
 # ---------------------------------------------------------------------------
@@ -1157,7 +1179,8 @@ def _dangerous_removals(code, dialect):
     """Operands of a recursive Remove-Item (or alias) that hit a dangerous target."""
     return [
         tok
-        for reading, _ in _dialect_readings(_stages(code), dialect)
+        for per_line in _readings(code)
+        for reading, _ in _dialect_readings(_stages(code, per_line), dialect)
         for tok in reading.removals
         if _DANGEROUS_REMOVAL.fullmatch(tok.lower())
     ]

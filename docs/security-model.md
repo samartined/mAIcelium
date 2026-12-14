@@ -202,7 +202,9 @@ whole evaluation as a command of its own: these patterns and the two layers
 below, starting in the directory tracked where the shell runs. The strictest
 decision wins, so `bash -c 'rm -rf /etc'` and `sh -c 'echo x > .env'` are
 denied. A quoted word that spans lines is one word, so a multi-line
-`bash -c '…'` is read too. A string nested more than 3 levels deep is denied as
+`bash -c '…'` is read too; every physical line is also read on its own, as
+before, and the strictest decision wins, so a multi-line quote never lowers a
+verdict. A string nested more than 3 levels deep is denied as
 too deep to analyse. The string is read like any command, so a `$VAR` inside it
 is the usual per-word gap; only a string that is nothing but an expansion
 (`bash -c "$CMD"`, `"$(cat f)"`) is not read. Neither are `eval`, a script
@@ -241,7 +243,9 @@ the command, in order (#62). It applies to this layer and to the next one
   symlinks. A target with a `..` part is resolved the way the kernel walks
   it, from the real directory: after `cd projects/<repo>`, `../x` lies beside
   the real repo.
-- `cd X || exit [n]` and `cd X || return [n]` leave the shell in `X`.
+- `cd X || exit [n]` leaves the shell in `X`, unless the list is sent to the
+  background with `&`. `|| return` does not: at top level it fails and the
+  shell goes on.
 - After `cd "$D"`, `cd $(…)`, a glob, `cd -`, more than one operand, `pushd`,
   `popd`, or a `cd` joined to its neighbour by any other `||` or followed by
   `&`, the directory is unknown. An absolute `cd` makes it known again.
