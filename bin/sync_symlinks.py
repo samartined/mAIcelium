@@ -506,18 +506,34 @@ def _plan_skills_for(target_dir, root):
     return actions
 
 
-def _code_only_unlink_actions(root, project_name, folders):
-    """Unlink the `<project>--*` import links in `folders` (mesh reflections stay)."""
+def _plan_code_only_cleanup(root):
+    """Unlink the import links a code-only project left (#75).
+
+    For each mounted project flagged `code_only: true`, every `<project>--*`
+    link in .cursor/rules, .cursor/skills-cursor and .claude/skills that is not
+    a mesh reflection goes; a same-named layer's reflections stay. Planned
+    before the reflections so that, when a layer and the project ship the same
+    flat name, the layer's link recreated later in the run is not removed.
+    """
     actions = []
-    prefix = f"{project_name}--"
-    for folder in folders:
-        if not os.path.isdir(folder):
+    projects_dir = os.path.join(root, "projects")
+    if not os.path.isdir(projects_dir):
+        return actions
+    code_only = load_workspace_section(root, "code_only_projects", warn_on_empty=False)
+    folders = [os.path.join(root, *parts) for parts in
+               ((".cursor", "rules"), (".cursor", "skills-cursor"), (".claude", "skills"))]
+    for project_name in code_only:
+        if not os.path.isdir(os.path.join(projects_dir, project_name)):
             continue
-        for entry in sorted(os.listdir(folder)):
-            full = os.path.join(folder, entry)
-            if (entry.startswith(prefix) and os.path.islink(full)
-                    and not is_mesh_reflection(full, root)):
-                actions.append(Action(kind="unlink", dst=full, note="code-only"))
+        prefix = f"{project_name}--"
+        for folder in folders:
+            if not os.path.isdir(folder):
+                continue
+            for entry in sorted(os.listdir(folder)):
+                full = os.path.join(folder, entry)
+                if (entry.startswith(prefix) and os.path.islink(full)
+                        and not is_mesh_reflection(full, root)):
+                    actions.append(Action(kind="unlink", dst=full, note="code-only"))
     return actions
 
 
@@ -533,9 +549,8 @@ def _plan_project_imports(root, conventions):
     project's skills are natively discoverable in Claude Code too.
 
     A project flagged `code_only: true` in WORKSPACE.md gets no rule or skill
-    import, and the `<project>--*` import links an earlier import left in those
-    three folders are removed; mesh reflections of a same-named layer stay (#75).
-    Its data directories are linked as for any project.
+    import (its leftover import links go in `_plan_code_only_cleanup`). Its
+    data directories are linked as for any project.
     """
     actions = []
     projects_dir = os.path.join(root, "projects")
@@ -558,10 +573,6 @@ def _plan_project_imports(root, conventions):
             continue
         repo_path = os.path.realpath(link)
         imports = project_name not in code_only
-        if not imports:
-            actions.extend(_code_only_unlink_actions(
-                root, project_name,
-                (cursor_rules_dir, cursor_skills_dir, claude_skills_dir)))
 
         # Project rules
         rules_dir = os.path.join(repo_path, data_dir_name, rules_subdir)
@@ -742,6 +753,9 @@ def plan_phase2(root, conventions, mcp_source):
     Pure planner — no side effects other than read-only filesystem inspection.
     """
     actions = []
+
+    # 3b. Import links a code-only project left (before the reflections).
+    actions.extend(_plan_code_only_cleanup(root))
 
     # 4. Global/domain/client rules → .cursor/rules/
     actions.extend(_plan_rules_for(os.path.join(root, ".cursor", "rules"), root))

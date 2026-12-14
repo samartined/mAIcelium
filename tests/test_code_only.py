@@ -211,3 +211,30 @@ def test_readding_without_the_flag_imports_normally(ws, tmp_path):
     assert "code_only" not in (ws / "WORKSPACE.md").read_text(encoding="utf-8")
     assert _import_links(ws, "lean") == _expected("lean")
     assert "lean-repo project rule body" in _section(_context(ws), "lean")
+
+
+@requires_symlink
+def test_code_only_keeps_layer_skill_of_the_same_flat_name_in_one_sync(ws, tmp_path):
+    """Layer `acme` ships skill `sk`, project `acme` too: both are `acme--sk`.
+
+    The import link the project left is replaced by the layer's reflection in
+    the same run that applies `code_only: true`, not deleted with it.
+    """
+    layer = _client_layer(tmp_path, "acme")
+    (layer / "skills" / "sk").mkdir()
+    (layer / "skills" / "sk" / "SKILL.md").write_text(
+        "---\nname: sk\ndescription: layer sk\n---\nbody\n")
+    _register_layer(ws, "acme", layer)
+    _add("acme", str(_repo(tmp_path, "acme-repo")))
+    # The project's import holds the flat name before the flag is set.
+    from _lib.symlinks import is_mesh_reflection
+    claude_sk = os.path.join(str(ws), ".claude", "skills", "acme--sk")
+    assert os.path.islink(claude_sk) and not is_mesh_reflection(claude_sk, str(ws))
+
+    _set_flag("acme", "true")
+    _sync(ws)
+
+    for parts in ((".cursor", "skills-cursor"), (".claude", "skills"), (".agents", "skills")):
+        link = os.path.join(str(ws), *parts, "acme--sk")
+        assert os.path.islink(link), f"{parts}: layer skill lost"
+        assert is_mesh_reflection(link, str(ws)), parts
