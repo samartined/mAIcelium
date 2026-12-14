@@ -170,8 +170,12 @@ quotes is ignored, so `echo "<<X"` cannot hide the next line.
 
 The pattern rules are:
 - `rm -rf` on dangerous targets, evaluated per segment and at command position;
+  segments are split on `&&`, `||`, `|&`, `;`, `|`, newlines and a lone `&`
+  (the background operator), but not on the `&` of a redirection (`2>&1`, `>&`,
+  `<&`, `&>`, `&>>`);
 - destructive SQL;
 - force push to `main`/`master`, evaluated per segment on real words;
+- deletion of `main`/`master` on the remote, evaluated the same way;
 - `mkfs`/`dd`;
 - `chmod 777`.
 
@@ -180,7 +184,34 @@ A push counts as forced with `-f` (also inside a cluster such as `-uf`), any
 blocked when a forced refspec's destination (the `dst` of `src:dst`, with
 `refs/heads/` dropped) is `main` or `master`. Global options before `push`
 (`git -C <dir> push`) are skipped. `git push -f` with no refspec is not judged:
-its destination depends on the current branch.
+its destination depends on the current branch. A push's arguments run to the
+end of its segment, and only the first push of a segment is read: a later
+one's arguments are a suffix of the first one's.
+
+A push deletes `main` or `master` on the remote when it carries `--delete` or
+`-d` (also inside a cluster such as `-qd`) and names one of them as a
+destination, or when a refspec has an empty source (`:main`, `+:main`,
+`:refs/heads/main`). That is blocked with its own message. `refs/tags/main` is
+a tag and is not blocked. `--prune` deletes branches no refspec names, and is
+not judged.
+
+**Commands passed to a shell** (#59): the command string of `sh`, `bash`,
+`zsh`, `dash` or `ksh` with `-c` (alone or in a cluster such as `-lc`, after
+the wrappers the guard knows, such as `sudo` or `env X=1`) goes through the
+whole evaluation as a command of its own: these patterns and the two layers
+below, starting in the directory tracked where the shell runs. The strictest
+decision wins, so `bash -c 'rm -rf /etc'` and `sh -c 'echo x > .env'` are
+denied. A quoted word that spans lines is one word, so a multi-line
+`bash -c '…'` is read too; every physical line is also read on its own, as
+before, and the strictest decision wins, so a multi-line quote never lowers a
+verdict. A string nested more than 3 levels deep is denied as
+too deep to analyse. The string is read like any command, so a `$VAR` inside it
+is the usual per-word gap; only a string that is nothing but an expansion
+(`bash -c "$CMD"`, `"$(cat f)"`) is not read. Neither are `eval`, a script
+on stdin (`bash <<'EOF'`, `echo … | sh`, `bash -s`), `xargs sh -c`,
+`ssh host '…'`, `su -c`, or a shell started by another program
+(`docker run img sh -c …`). With the PowerShell tool, a nested `bash -c` is
+read as POSIX.
 
 `chmod 777`, force push and `mkfs`/`dd` match on the command with quoted phrases
 blanked. A quoted single word stays a word, so `git push --force origin "main"`
@@ -194,9 +225,48 @@ unlisted wrappers bypass it. The module docstring lists the known gaps.
 
 Every redirection target (`>`, `>>`, `>|`, `&>`, `&>>`, `>& file`) and every
 `tee` argument is resolved and checked by `_policy.decide`:
-- relative targets are resolved against the payload `cwd`;
+- relative targets are resolved against the tracked directory (below);
 - `~` and `$HOME` are expanded;
 - targets with other variables, globs or command substitution are not resolved.
+
+**The tracked directory** starts at the payload `cwd` and follows the `cd`s of
+the command, in order (#62). It applies to this layer and to the next one
+(`ln`, guard files, and the PowerShell cmdlets).
+- Inside one `&&` chain a `cd` succeeded (or nothing after it runs): one
+  directory. When the chain ends at `;`, a line break, `&` or `||`, any `cd` of
+  it may have failed, so what follows is judged from every directory the chain
+  went through, and the strictest decision wins (`cd X && a; b` judges `b`
+  from both). Past 8 candidate directories the directory is unknown.
+- Only the shell's own `cd` counts: a whole simple command whose first word is
+  exactly `cd` (`env cd`, `sudo cd`, `/usr/bin/cd`, `command cd` run or reach
+  something else and move nothing). A `cd` inside a pipeline runs in a
+  subshell. `( … )` and `$( … )` scope it.
+- A floor: the guard-file checks and the mount-link rule are always also
+  judged from the payload `cwd`, whatever the tracker says, so a `cd` never
+  lowers their verdict (`cd sub && rm bin/hooks/guard_bash.py` is denied).
+- A `cd` operand is chained logically, as `cd` (`-L`) does; `cd -P` resolves
+  symlinks. A target with a `..` part is resolved the way the kernel walks
+  it, from the real directory: after `cd projects/<repo>`, `../x` lies beside
+  the real repo.
+- `cd X || exit [n]` is judged from both directories as well, because the
+  line may sit in a body that never runs (`if`, a function) or in a subshell;
+  it only keeps the directory from becoming unknown. The per-line reading of
+  a multi-line quote does not track `cd`.
+- After `cd "$D"`, `cd $(…)`, a glob, `cd -`, more than one operand, `pushd`,
+  `popd`, or a `cd` joined to its neighbour by any other `||` or followed by
+  `&`, the directory is unknown. An absolute `cd` makes it known again.
+- With an unknown directory, a plain relative redirection or `tee` target (or
+  a PowerShell cmdlet's write target) is denied with a hint to write it as an
+  absolute path. `~/x` and `$HOME/x` are absolute and judged as always; a
+  target with a variable, glob or substitution stays unjudged, as anywhere.
+  Unknown never erases: the directories known before that `cd` stay
+  candidates, and a relative `ln` or guard-file operand is judged from each
+  of them (`cd /etc || rm bin/hooks/guard_bash.py` is denied: the `rm` runs
+  where the shell was).
+
+Not tracked: a `cd` inside `{ …; }`, an `if`/`while` body or a function,
+`CDPATH`, `git -C`, `make -C`, `env -C`, and PowerShell's `Set-Location` under
+names other than `cd`.
 
 Who produced the bytes decides how a protected name is treated:
 
@@ -358,22 +428,23 @@ Accepted or mitigated, but not closed:
   herestring, `echo` and `printf` count as agent content, so other producers
   writing to a protected name are an ask, not a deny.
 - **`guard_bash` reads the command text only:**
-  - it does not track cwd changes inside the command (`cd projects && ln -s ~ x`).
-    Every relative write target (redirections, `tee`, `ln`, write verbs on guard
-    files) is resolved against the payload `cwd`, so a `cd` earlier in the same
-    command is ignored (#62);
+  - it follows a literal `cd` for the write destinations only; the pattern
+    rules do not (`cd /etc && rm -rf foo` is not blocked), and the `cd` forms
+    listed under [the tracked directory](#2-destinations-through-the-write-policy)
+    are not tracked;
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
-- **Segment splitting and wrapped commands have gaps** (all open issues):
-  - a lone `&` does not split segments, so `rm -rf dist & rm -rf /etc` is not
-    blocked (#55);
-  - a string passed to `bash -c` or `sh -c` is not analysed, so `bash -c 'rm -rf /etc'`
-    is not blocked (#59).
+- **Command strings handed to a shell in other ways are not read:** a `-c`
+  string that is only an expansion (`bash -c "$CMD"`), `eval`, a script on stdin, `xargs sh -c`,
+  `ssh`, `su -c`, a shell started by another program, and PowerShell's
+  `pwsh -c`, `powershell -Command` and `cmd /c`.
+- **Segment splitting is quote-blind.** A separator inside a quoted argument
+  (`echo "a & rm -rf /"`) splits the command too, which can only block more.
 - **Git pushes have gaps** (open issues):
-  - deleting `main` or `master` on the remote (`git push origin --delete main`,
-    `git push origin :main`) is not blocked (#56);
   - a forced push with no refspec, `--mirror` or `--all` is not judged (#57);
-    `git push -f` is covered in the force-push paragraph above.
+    `git push -f` is covered in the force-push paragraph above;
+  - `git push --prune` can delete `main` or `master` on the remote without
+    naming them, and is not judged.
 - **The `mkfs`/`dd` rule can fire on the wrong command.** It matches over the
   whole command, not per segment, so `dd if=a.img of=b.img && ls /dev/` is
   blocked although the second segment is harmless (#58).

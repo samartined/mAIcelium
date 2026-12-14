@@ -697,6 +697,60 @@ def test_guard_bash_allows_compound_safe_segments(command):
     assert not _is_block(result), f"Unexpected block for: {command}"
 
 
+# --- #55: a lone & (background) and |& separate commands too ---
+
+
+@pytest.mark.parametrize("command", [
+    # The safe rm in the first command no longer waives the second one.
+    "rm -rf dist & rm -rf /etc",
+    # rm is at command position after the background operator.
+    "echo hi & rm -rf /",
+    # |& pipes stdout and stderr: what follows it is a command.
+    "echo hi |& rm -rf /",
+])
+def test_guard_bash_lone_ampersand_separates_commands(command):
+    result = _run_hook(GUARD_BASH, {"tool_input": {"command": command}})
+    assert _is_block(result), f"Expected block for: {command}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A quoted or escaped & is part of a word: the shell runs ONE push.
+        'git push -f "https://example.com/x?a=1&b=2" main',
+        'git push --force origin "feat&fix":main',
+        "git push -f 'https://example.com/x?a=1&b=2' main",
+        "git push -f https://example.com/x?a=1\\&b=2 main",
+        'git push origin --delete "a&b" main',
+    ],
+)
+def test_guard_bash_quoted_or_escaped_ampersand_does_not_split_a_push(command):
+    assert _is_block(_guard_bash(command)), command
+
+
+def test_guard_bash_unquoted_ampersand_still_splits_for_every_rule():
+    assert _decision(_guard_bash("git push origin dev & git checkout -f main")) is None
+    assert _is_block(_guard_bash("rm -rf dist & rm -rf /etc"))
+
+
+def test_guard_bash_lone_ampersand_keeps_force_flag_in_its_own_command():
+    """`-f` and `main` come from two commands joined by `&`: not a force push."""
+    result = _guard_bash("git push origin dev & git checkout -f main")
+    assert _decision(result) is None, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "ls 2>&1",
+    "make &> build.log",
+    "cmd >& out.txt",
+    "make &>> build.log",
+    "cat <&3",
+    "rm -rf dist &",
+])
+def test_guard_bash_ampersand_in_redirections_is_not_a_separator(tmp_path, command):
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
 # --- Finding 4: ${HOME} brace form must be BLOCKED like $HOME ---
 
 
@@ -1809,6 +1863,86 @@ def test_guard_bash_allows_push_to_main_without_force(command):
 
 
 # ---------------------------------------------------------------------------
+# guard_bash.py — deleting main/master on the remote (#56)
+# ---------------------------------------------------------------------------
+
+
+def _is_branch_deletion_block(result):
+    return _is_block(result) and "deleting main/master on the remote" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin --delete main",
+        "git push -d origin master",
+        "git push --delete origin refs/heads/master",
+        "git push origin :main",
+        "git push origin :refs/heads/main",
+        # -d inside a cluster of short flags.
+        "git push -qd origin main",
+        # Global git options before the subcommand.
+        "git -C /some/repo push origin --delete main",
+        # A quoted single word is still a word.
+        'git push origin --delete "main"',
+        "cd repo && git push origin :master",
+    ],
+)
+def test_guard_bash_blocks_deleting_main_on_the_remote(command):
+    assert _is_branch_deletion_block(_guard_bash(command)), command
+
+
+def test_guard_bash_keeps_blocking_a_forced_empty_refspec_to_main():
+    assert _is_block(_guard_bash("git push origin +:main"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin --delete v1.0",
+        "git push origin --delete feat/x",
+        "git push -d origin feature/main-menu",
+        "git push origin :feat/x",
+        # A tag called main is not the branch.
+        "git push origin :refs/tags/main",
+        "git push origin --delete refs/tags/main",
+        # The command is only quoted data.
+        'git commit -m "git push origin --delete main"',
+        "git branch -d main",
+    ],
+)
+def test_guard_bash_allows_other_remote_deletions(command):
+    result = _guard_bash(command)
+    assert _decision(result) is None, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A word whose basename is git does not end the push's arguments.
+        "git push -f /srv/git main",
+        "git push --force origin wip/git main",
+        "git push -f https://example.com/acme/git main",
+    ],
+)
+def test_guard_bash_a_word_named_git_does_not_hide_the_branch(command):
+    assert _is_force_push_block(_guard_bash(command)), command
+
+
+def test_guard_bash_many_pushes_in_one_segment_stay_linear():
+    """Every push used to read every word to the end of its segment, so the
+    work grew with the square of the number of pushes (about 8 s here)."""
+    import time
+
+    command = " ".join(["git push origin :x"] * 5000)
+    start = time.perf_counter()
+    result = _guard_bash(command)
+    elapsed = time.perf_counter() - start
+    assert _decision(result) is None
+    assert elapsed < 3.0, f"push parsing too slow ({elapsed:.2f}s)"
+
+
+# ---------------------------------------------------------------------------
 # guard_bash.py — redirection and tee targets go through _policy.decide
 # ---------------------------------------------------------------------------
 
@@ -1918,6 +2052,498 @@ def test_guard_bash_relative_targets_use_payload_cwd(tmp_path):
     (ws / "sub").mkdir(parents=True)
     assert _is_block(_bash("echo K=v > ../.env", ws, cwd=ws / "sub"))
     assert _decision(_bash("echo x > ../ok.txt", ws, cwd=ws / "sub")) is None
+
+
+# ---------------------------------------------------------------------------
+# guard_bash.py — relative targets follow an earlier cd (#62)
+# ---------------------------------------------------------------------------
+
+
+def _cd_ws(tmp_path):
+    """A workspace and a directory outside every write root."""
+    ws, outside = tmp_path / "ws", tmp_path / "elsewhere"
+    ws.mkdir()
+    outside.mkdir()
+    return ws, _p(outside)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "cd {out} && echo x > passwd",
+        "cd {out}; echo x | tee cron.d/evil",
+        "(cd {out} && echo x > passwd)",
+        "cd {out}\necho x > passwd",
+        "cd -P -- {out} && echo x > passwd",
+        "cd {out} && cd sub && echo x > passwd",
+        "cd {out} >/dev/null && echo x > passwd",
+    ],
+)
+def test_guard_bash_relative_target_after_cd_outside_the_roots_is_denied(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    result = _bash(template.format(out=out), ws)
+    assert _is_block(result), template
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_relative_target_after_cd_into_git_gets_writes_decision(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    bash = _bash("cd .git && echo x > config", ws)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(ws / ".git" / "config", ws))
+
+
+def test_guard_bash_ln_after_cd_into_projects_is_denied(tmp_path):
+    (tmp_path / "projects").mkdir()
+    result = _bash("cd projects && ln -s ~ x", tmp_path)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd bin/hooks && rm guard_write.py",
+        "cd bin && cd hooks && echo x > guard_bash.py",
+        "cd bin/hooks && cp /tmp/x.py _policy.py",
+    ],
+)
+def test_guard_bash_guard_file_after_cd_is_denied(tmp_path, command):
+    (tmp_path / "bin" / "hooks").mkdir(parents=True)
+    result = _bash(command, tmp_path)
+    assert _is_block(result), command
+    assert "guard file" in _reason(result)
+
+
+def test_guard_bash_relative_target_after_cd_into_a_root_is_allowed(tmp_path):
+    """Judged against the payload cwd, ../before.txt looked outside the roots."""
+    ws, tmp_root = tmp_path / "ws", tmp_path / "tmproot"
+    ws.mkdir()
+    (tmp_root / "x").mkdir(parents=True)
+    env = {"MAICELIUM_TMP_ROOTS": str(tmp_root)}
+    command = f"cd {_p(tmp_root / 'x')} && ls > ../before.txt"
+    assert _decision(_bash(command, ws, env=env)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'cd "$D" && echo x > out.txt',
+        "cd $(mktemp -d) && make > build.log",
+        "cd dir* && echo x > out.txt",
+        "cd - && echo x > out.txt",
+        "pushd sub && echo x > out.txt",
+        "popd; echo x > out.txt",
+        "cd sub || true; echo x > out.txt",
+        "true || cd sub; echo x > out.txt",
+        "cd sub & echo x > out.txt",
+        'cd "$D" && cd sub && echo x > out.txt',
+        "cd a b && echo x > out.txt",
+    ],
+)
+def test_guard_bash_relative_target_after_an_unknown_cd_is_denied(tmp_path, command):
+    result = _bash(command, tmp_path)
+    assert _is_block(result), command
+    assert "absolute path" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        'cd "$D" && echo x > {inside}',
+        'cd "$D" && cd {ws} && echo x > out.txt',
+        'cd "$D" && cp a b && mv c d && rm -f e',
+        'cd "$D" && ln -s x y',
+        'cd "$D" && ln -s x',
+        'cd "$D" && echo x > /dev/null 2>&1',
+        'cd "$D" && echo x > "$OUT"',
+    ],
+)
+def test_guard_bash_unknown_cd_leaves_the_rest_to_their_rules(tmp_path, template):
+    command = template.format(inside=_p(tmp_path / "out.txt"), ws=_p(tmp_path))
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
+def test_guard_bash_unknown_cd_still_judges_absolute_targets(tmp_path):
+    ws, out = _cd_ws(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    for command in (f'cd "$D" && echo x > {out}/passwd', 'cd "$D" && echo x > ~/notes.txt'):
+        result = _bash(command, ws, env=env)
+        assert _is_block(result), command
+        assert "mai add" in _reason(result)
+
+
+def test_guard_bash_unknown_cd_leaves_unresolvable_targets_unjudged(tmp_path):
+    assert _decision(_bash('cd "$D" && cmd > "$LOG"', tmp_path)) is None
+
+
+@pytest.mark.parametrize(
+    "template,denial",
+    [
+        # `|| exit` leaves the shell if the cd failed: afterwards the shell is in X.
+        ("cd sub || exit 1; echo x > out.txt", None),
+        ("cd sub || exit; echo x > out.txt", None),
+        ("cd {out} || exit 1; echo x > passwd", "mai add"),
+        # Any other || next to a cd leaves the directory unknown. At top level
+        # `return` fails and the shell goes on.
+        ("cd sub || return 2\necho x > out.txt", "absolute path"),
+        ("cd sub || echo failed; echo x > out.txt", "absolute path"),
+        ("cd sub || exit 1 2; echo x > out.txt", "absolute path"),
+    ],
+)
+def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
+    ws, out = _cd_ws(tmp_path)
+    (ws / "sub").mkdir()
+    command = template.format(out=out)
+    result = _bash(command, ws)
+    if denial is None:
+        assert _decision(result) is None, command
+    else:
+        assert _is_block(result), command
+        assert denial in _reason(result), command
+
+
+@pytest.mark.parametrize(
+    "template,blocked",
+    [
+        # A cd joined by ; or a line break may fail and leave the shell where it
+        # was: what follows is judged from both directories.
+        ("cd {missing}; echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing}\nrm bin/hooks/guard_write.py", True),
+        ("cd {missing}; cd sub; echo x > bin/hooks/guard_bash.py", True),
+        # After &&, what follows runs only if the cd succeeded.
+        ("cd {missing} && echo x > ../out.txt", False),
+        # `|| exit` may sit in a body that never runs or in a subshell: both
+        # directories, as for ;
+        ("cd {missing} || exit 1; echo x > ../out.txt", True),
+        # The guard files are always judged from the payload cwd too (a floor).
+        ("cd {missing} && echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", True),
+        # `return` does not leave a top-level shell; `cd X || exit 1 &` runs in
+        # a background subshell, so the directory never changes.
+        ("cd {missing} || return 1; rm bin/hooks/guard_write.py", True),
+        ("cd {missing} || exit 1 & rm bin/hooks/guard_bash.py", True),
+        # Both directories inside the roots: allowed.
+        ("cd sub; echo x > out.txt", False),
+        # Inside one && chain the cd succeeded; after `;` b runs either way.
+        ("cd {missing} && true; echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing} && echo ok > a.txt; true", False),
+        # A cd that makes the directory unknown keeps the directories before it
+        # for the guard-file verbs (the rm runs where the shell was).
+        ("cd {missing} || rm bin/hooks/guard_bash.py", True),
+        ("cd {missing} & rm bin/hooks/guard_bash.py", True),
+        ('cd "$D" || cp a .claude/settings.json', True),
+        ("cd - ; rm bin/hooks/guard_write.py", True),
+        ("pushd x; rm bin/hooks/guard_write.py", True),
+    ],
+)
+def test_guard_bash_cd_that_may_fail_is_judged_from_both_directories(tmp_path, template, blocked):
+    ws, tmp_root = tmp_path / "ws", tmp_path / "tmproot"
+    (ws / "bin" / "hooks").mkdir(parents=True)
+    (ws / "sub").mkdir()
+    tmp_root.mkdir()
+    env = {"MAICELIUM_TMP_ROOTS": str(tmp_root)}
+    command = template.format(missing=_p(tmp_root / "missing"))
+    result = _bash(command, ws, env=env)
+    assert _is_block(result) is blocked, command
+    if blocked:
+        expected = "guard file" if ("bin/hooks" in command or ".claude" in command) else "mai add"
+        assert expected in _reason(result), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Only the shell's own cd moves the shell: env, sudo, nice, time, a full
+        # path, command and builtin run or reach something else, and what follows
+        # is judged as from the payload cwd.
+        "env cd sub && rm bin/hooks/guard_bash.py",
+        "/usr/bin/cd sub && rm bin/hooks/guard_bash.py",
+        "sudo cd sub && rm bin/hooks/guard_bash.py",
+        "nice cd sub && rm bin/hooks/guard_bash.py",
+        "env cd sub && echo x > ../out.txt",
+        "time cd sub && echo x > ../out.txt",
+        "command cd sub && echo x > ../out.txt",
+        # The guard files and the mount folders are always also judged from the
+        # payload cwd, whatever cd did.
+        "cd sub && rm bin/hooks/guard_bash.py",
+        "cd sub && ln -s ~ projects/x",
+    ],
+)
+def test_guard_bash_floor_and_wrapped_cd_keep_dev_verdicts(tmp_path, command):
+    ws = tmp_path / "ws"
+    (ws / "sub").mkdir(parents=True)
+    (ws / "bin" / "hooks").mkdir(parents=True)
+    (ws / "projects").mkdir()
+    assert _is_block(_bash(command, ws)), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "if false; then\ncd sub || exit 1\nfi\necho x > ../out.txt",
+        "f() {\ncd sub || exit 1\n}\necho x > ../out.txt",
+        "cd sub || exit 1 && true & echo x > ../out.txt",
+        "cd sub || exit 1; echo x > ../out.txt",
+    ],
+)
+def test_guard_bash_cd_or_exit_is_judged_from_both_directories(tmp_path, command):
+    ws = tmp_path / "ws"
+    (ws / "sub").mkdir(parents=True)
+    result = _bash(command, ws)
+    assert _is_block(result), command
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_per_line_reading_does_not_track_cd(tmp_path):
+    """The per-line reading of a multi-line quote is dev's own reading: the
+    payload cwd only."""
+    command = 'git commit -m "a\ncd x y\nold -> new\nb"'
+    assert _decision(_bash(command, tmp_path)) is None
+
+
+def test_guard_bash_cd_outside_then_semicolon_is_denied(tmp_path):
+    ws, out = _cd_ws(tmp_path)
+    result = _bash(f"cd {out}; echo x > passwd", ws)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_more_than_eight_candidate_directories_is_unknown(tmp_path):
+    """Every `cd d; ` doubles nothing but adds one candidate: past 8 the
+    directory is unknown, and a plain relative target is denied."""
+    for n in range(1, 10):
+        (tmp_path / f"d{n}").mkdir()
+    eight = "".join(f"cd {_p(tmp_path / f'd{n}')}; " for n in range(1, 8))
+    assert _decision(_bash(eight + "echo x > out.txt", tmp_path)) is None
+    nine = "".join(f"cd {_p(tmp_path / f'd{n}')}; " for n in range(1, 10))
+    result = _bash(nine + "echo x > out.txt", tmp_path)
+    assert _is_block(result)
+    assert "absolute path" in _reason(result)
+
+
+@requires_symlink
+def test_guard_bash_dotdot_after_cd_into_a_mount_is_physical(tmp_path):
+    """The kernel opens ../out.txt from the physical directory: beside the real
+    repo, outside every root, not <ws>/projects/out.txt."""
+    ws, repo, mcp, home, env = _mounted_ws(tmp_path)
+    result = _bash("cd projects/demo && echo x > ../out.txt", ws, env=env)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+@requires_symlink
+def test_guard_bash_cd_operands_chain_logically(tmp_path):
+    """`cd` is logical by default (-L): projects/demo/.. is <ws>/projects, as the
+    shell resolves it; with -P it is the real repo's parent."""
+    ws, repo, mcp, home, env = _mounted_ws(tmp_path)
+    logical = _bash("cd projects/demo/.. && echo x > f.txt", ws, env=env)
+    write = _write(ws / "projects" / "f.txt", ws, env=env)
+    assert _decision(logical) == _decision(write)
+    assert "mai add" not in (_reason(logical) if _decision(logical) else "")
+    physical = _bash("cd -P projects/demo/.. && echo x > f.txt", ws, env=env)
+    assert _is_block(physical)
+    assert "mai add" in _reason(physical)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        # A subshell's cd does not leak out of it.
+        "(cd {out} && true); echo x > ok.txt",
+        "v=$(cd {out} && pwd); echo x > ok.txt",
+        # A cd inside a pipeline runs in a subshell.
+        "cd {out} | cat; echo x > ok.txt",
+        # An unbalanced ) is ignored.
+        "echo ) ; echo x > ok.txt",
+    ],
+)
+def test_guard_bash_cd_in_a_subshell_does_not_leak(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    command = template.format(out=out)
+    assert _decision(_bash(command, ws)) is None, command
+
+
+def _nest(command, levels):
+    """*command* wrapped in *levels* nested ``bash -c '...'``."""
+    import shlex
+
+    for _ in range(levels):
+        command = "bash -c " + shlex.quote(command)
+    return command
+
+
+# ---------------------------------------------------------------------------
+# guard_bash.py — commands passed to sh -c / bash -c (#59)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -c "git push -f origin main"',
+        "bash -c '\nset -e\ngit push -f origin main\n'",
+        "bash -xec 'git push --force origin master'",
+    ],
+)
+def test_guard_bash_nested_force_push_is_blocked(command):
+    assert _is_force_push_block(_guard_bash(command)), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sh -c 'rm -rf /'",
+        "bash -lc 'rm -rf /etc'",
+        "/bin/bash -c 'rm -rf /'",
+        "sudo bash -c 'rm -rf /'",
+        "env X=1 sh -c 'rm -rf /'",
+        "zsh -c 'rm -rf ~'",
+        "dash -c 'rm -rf /usr'",
+        "ksh -c 'rm -rf /var'",
+        "bash -o pipefail -c 'rm -rf /'",
+        "bash +o posix --rcfile x.rc -ec 'rm -rf /'",
+        "echo start; bash -c 'rm -rf dist & rm -rf /etc' | tee log.txt",
+    ],
+)
+def test_guard_bash_nested_rm_rf_is_blocked(command):
+    result = _guard_bash(command)
+    assert _is_block(result), command
+    assert "rm -rf" in _reason(result)
+
+
+def test_guard_bash_nested_redirection_gets_writes_decision(tmp_path):
+    bash = _bash("bash -c 'echo x > .env'", tmp_path)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(tmp_path / ".env", tmp_path))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "bash -c '\nset -e\necho K=v > .env\n'",
+        "bash -c 'cd {out} && echo x > passwd'",
+        "cd {out} && bash -c 'echo x > passwd'",
+        "sh -c 'cd sub && echo x > ../../elsewhere/passwd'",
+    ],
+)
+def test_guard_bash_nested_write_targets_are_judged(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    assert _is_block(_bash(template.format(out=out), ws)), template
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "bash -c 'ls -la'",
+        'bash -lc "make test"',
+        "bash -c 'cd {out}'; echo x > ok.txt",
+        "bash -c 'echo x > out.txt'",
+        "bash script.sh",
+        "bash -x script.sh",
+        'bash -c "$CMD"',
+        "bash -c \"`cat cmd.txt`\"",
+        # Quoted data in other commands stays data.
+        "git commit -m \"bash -c 'rm -rf /'\"",
+        'grep "sh -c" file',
+        "echo \"bash -c 'rm -rf /'\"",
+    ],
+)
+def test_guard_bash_nested_shell_allows_what_is_harmless(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    command = template.format(out=out)
+    assert _decision(_bash(command, ws)) is None, command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A $VAR inside the string is the usual per-word gap, nothing more.
+        "bash -c 'echo $HOME > x; rm -rf /'",
+        "bash -c 'echo $HOME > x; echo K=v > .env'",
+        "sh -c 'for f in $FILES; do echo $f; done; git push -f origin main'",
+        "bash -c 'cd $D && echo x > out.txt'",
+    ],
+)
+def test_guard_bash_nested_string_with_an_expansion_is_still_read(tmp_path, command):
+    assert _is_block(_bash(command, tmp_path)), command
+
+
+def test_guard_bash_nested_string_between_substitutions_is_read(tmp_path):
+    """Starting with $( and ending with ) does not make a string one expansion."""
+    bash = _bash("bash -c '$(true) echo x > .env $(true)'", tmp_path)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(tmp_path / ".env", tmp_path))
+    assert _is_force_push_block(_bash("bash -c '$(true); git push -f origin main; $(true)'", tmp_path))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -c "$CMD"',
+        "bash -c '${CMD}'",
+        "sh -c \"$(cat cmd.txt)\"",
+        "bash -c '$(a $(b))'",
+        "bash -c '`cat cmd.txt`'",
+    ],
+)
+def test_guard_bash_nested_string_that_is_only_an_expansion_is_not_read(tmp_path, command):
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
+def test_guard_bash_nested_shell_depth_three_is_read():
+    assert _is_block(_guard_bash(_nest("rm -rf /", 3)))
+    assert _decision(_guard_bash(_nest("ls", 3))) is None
+
+
+def test_guard_bash_nested_shell_deeper_than_three_is_denied():
+    result = _guard_bash(_nest("ls", 4))
+    assert _is_block(result)
+    assert "too deep" in _reason(result)
+
+
+# ---------------------------------------------------------------------------
+# guard_bash.py — a quoted word that spans lines is one word (#59)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Both readings of a quoted word that spans lines are judged: the
+        # logical one and the per-line one, strictest wins.
+        'git commit -m "title\n\necho K=v > .env\n"',
+        "timeout 60 bash -c '\necho K=v > .env\n'",
+        "sudo -u x sh -c '\necho K=v > .env\n'",
+        "nohup bash -c '\necho K=v > .env\n' &",
+        "xargs sh -c '\necho K=v > .env\n'",
+    ],
+)
+def test_guard_bash_a_multiline_quote_is_also_read_line_by_line(tmp_path, command):
+    assert _is_block(_bash(command, tmp_path)), command
+
+
+def test_guard_bash_redirection_after_a_multiline_quote_is_read(tmp_path):
+    command = 'python -c "\nimport sys\nprint(1)\n" > .env'
+    assert _decision(_bash(command, tmp_path)) == "ask"
+
+
+def test_guard_bash_an_unclosed_quote_does_not_hide_later_lines(tmp_path):
+    assert _is_block(_bash("echo it's\necho K=v > .env", tmp_path))
+
+
+def test_guard_bash_bare_cd_goes_home(tmp_path):
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    ws.mkdir()
+    home.mkdir()
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    for command in ("cd && echo x > notes.txt", "cd ~ && echo x > notes.txt"):
+        result = _bash(command, ws, env=env)
+        assert _is_block(result), command
+        assert "mai add" in _reason(result)
 
 
 # ---------------------------------------------------------------------------
