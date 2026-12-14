@@ -203,8 +203,9 @@ below, starting in the directory tracked where the shell runs. The strictest
 decision wins, so `bash -c 'rm -rf /etc'` and `sh -c 'echo x > .env'` are
 denied. A quoted word that spans lines is one word, so a multi-line
 `bash -c '…'` is read too. A string nested more than 3 levels deep is denied as
-too deep to analyse. A string with `$` or a backtick (`bash -c "$CMD"`) depends
-on values the hook cannot know and is not read. Neither are `eval`, a script
+too deep to analyse. The string is read like any command, so a `$VAR` inside it
+is the usual per-word gap; only a string that is nothing but an expansion
+(`bash -c "$CMD"`, `"$(cat f)"`) is not read. Neither are `eval`, a script
 on stdin (`bash <<'EOF'`, `echo … | sh`, `bash -s`), `xargs sh -c`,
 `ssh host '…'`, `su -c`, or a shell started by another program
 (`docker run img sh -c …`). With the PowerShell tool, a nested `bash -c` is
@@ -417,7 +418,7 @@ Accepted or mitigated, but not closed:
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
 - **Command strings handed to a shell in other ways are not read:** a `-c`
-  string with `$` or a backtick, `eval`, a script on stdin, `xargs sh -c`,
+  string that is only an expansion (`bash -c "$CMD"`), `eval`, a script on stdin, `xargs sh -c`,
   `ssh`, `su -c`, a shell started by another program, and PowerShell's
   `pwsh -c`, `powershell -Command` and `cmd /c`.
 - **Segment splitting is quote-blind.** A separator inside a quoted argument

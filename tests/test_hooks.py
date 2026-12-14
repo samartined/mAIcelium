@@ -2318,6 +2318,28 @@ def test_guard_bash_nested_shell_allows_what_is_harmless(tmp_path, template):
     assert _decision(_bash(command, ws)) is None, command
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A $VAR inside the string is the usual per-word gap, nothing more.
+        "bash -c 'echo $HOME > x; rm -rf /'",
+        "bash -c 'echo $HOME > x; echo K=v > .env'",
+        "sh -c 'for f in $FILES; do echo $f; done; git push -f origin main'",
+        "bash -c 'cd $D && echo x > out.txt'",
+    ],
+)
+def test_guard_bash_nested_string_with_an_expansion_is_still_read(tmp_path, command):
+    assert _is_block(_bash(command, tmp_path)), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['bash -c "$CMD"', "bash -c '${CMD}'", "sh -c \"$(cat cmd.txt)\"", "bash -c '`cat cmd.txt`'"],
+)
+def test_guard_bash_nested_string_that_is_only_an_expansion_is_not_read(tmp_path, command):
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
 def test_guard_bash_nested_shell_depth_three_is_read():
     assert _is_block(_guard_bash(_nest("rm -rf /", 3)))
     assert _decision(_guard_bash(_nest("ls", 3))) is None

@@ -148,9 +148,9 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
                                 body is not tracked; a cd is assumed to
                                 succeed; other ways to change directory are
                                 not read)
-  * bash -c "$CMD" ; bash -c 'echo $X; rm -rf /' ; bash -c "`cat f`"
-                               (a -c string with $ or a backtick depends on
-                                values unknown here, and is not read)
+  * bash -c "$CMD" ; bash -c '${CMD}' ; bash -c "$(cat f)" ; bash -c "`cat f`"
+                               (a -c string that is nothing but an expansion:
+                                the command it runs is not in the text)
   * eval 'rm -rf /' ; bash <<'EOF' ... ; echo 'rm -rf /' | sh ; bash -s ;
     xargs sh -c '...' ; ssh host '...' ; su -c '...' ; docker run img sh -c
     '...' ; pwsh -c ; powershell -Command ; cmd /c
@@ -927,9 +927,14 @@ def _command_decisions(located, ws_root, policy):
 
 # A command string passed to a shell with -c (#59) is a command in its own
 # right: it goes through the whole evaluation, patterns and structure, starting
-# in the directory tracked where the shell runs. Only a literal string is read:
-# one with $ or a backtick depends on values this hook cannot know.
+# in the directory tracked where the shell runs, read exactly as a command the
+# tool received (a $VAR inside a word is the usual per-word gap). Only a string
+# that is nothing but an expansion ($CMD, ${CMD}, $(...), `...`) is not read:
+# the command it runs is not in the text.
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_LONE_EXPANSION = re.compile(
+    r"\s*(?:\$(?:\w+|[@*#?$!-])|\$\{[^}]*\}|\$\(.*\)|`[^`]*`)\s*", re.DOTALL
+)
 _SHELL_OPTIONS_WITH_VALUE = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 _MAX_SHELL_DEPTH = 3
 
@@ -967,7 +972,7 @@ def _nested_decisions(located, payload, ws_root, policy, ctx):
     for stages, cwd in located:
         for st in stages:
             inner = _shell_command_string(st)
-            if inner is None or "$" in inner or "`" in inner:
+            if inner is None or _LONE_EXPANSION.fullmatch(inner):
                 continue
             if ctx.depth >= _MAX_SHELL_DEPTH:
                 out.append(
