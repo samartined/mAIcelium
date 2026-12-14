@@ -2195,8 +2195,11 @@ def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
         ("cd {missing}\nrm bin/hooks/guard_write.py", True),
         ("cd {missing}; cd sub; echo x > bin/hooks/guard_bash.py", True),
         # After &&, what follows runs only if the cd succeeded.
-        ("cd {missing} && echo x > bin/hooks/guard_bash.py", False),
-        ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", False),
+        ("cd {missing} && echo x > ../out.txt", False),
+        ("cd {missing} || exit 1; echo x > ../out.txt", False),
+        # The guard files are always judged from the payload cwd too (a floor).
+        ("cd {missing} && echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", True),
         # `return` does not leave a top-level shell; `cd X || exit 1 &` runs in
         # a background subshell, so the directory never changes.
         ("cd {missing} || return 1; rm bin/hooks/guard_write.py", True),
@@ -2226,6 +2229,33 @@ def test_guard_bash_cd_that_may_fail_is_judged_from_both_directories(tmp_path, t
     assert _is_block(result) is blocked, command
     if blocked:
         assert "guard file" in _reason(result), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Only the shell's own cd moves the shell: env, sudo, nice, time, a full
+        # path, command and builtin run or reach something else, and what follows
+        # is judged as from the payload cwd.
+        "env cd sub && rm bin/hooks/guard_bash.py",
+        "/usr/bin/cd sub && rm bin/hooks/guard_bash.py",
+        "sudo cd sub && rm bin/hooks/guard_bash.py",
+        "nice cd sub && rm bin/hooks/guard_bash.py",
+        "env cd sub && echo x > ../out.txt",
+        "time cd sub && echo x > ../out.txt",
+        "command cd sub && echo x > ../out.txt",
+        # The guard files and the mount folders are always also judged from the
+        # payload cwd, whatever cd did.
+        "cd sub && rm bin/hooks/guard_bash.py",
+        "cd sub && ln -s ~ projects/x",
+    ],
+)
+def test_guard_bash_floor_and_wrapped_cd_keep_dev_verdicts(tmp_path, command):
+    ws = tmp_path / "ws"
+    (ws / "sub").mkdir(parents=True)
+    (ws / "bin" / "hooks").mkdir(parents=True)
+    (ws / "projects").mkdir()
+    assert _is_block(_bash(command, ws)), command
 
 
 def test_guard_bash_cd_outside_then_semicolon_is_denied(tmp_path):

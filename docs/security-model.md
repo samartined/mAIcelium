@@ -237,8 +237,13 @@ the command, in order (#62). It applies to this layer and to the next one
   it may have failed, so what follows is judged from every directory the chain
   went through, and the strictest decision wins (`cd X && a; b` judges `b`
   from both). Past 8 candidate directories the directory is unknown.
-- A `cd` counts only as a whole simple command; a `cd` inside a pipeline runs
-  in a subshell. `( … )` and `$( … )` scope it.
+- Only the shell's own `cd` counts: a whole simple command whose first word is
+  exactly `cd` (`env cd`, `sudo cd`, `/usr/bin/cd`, `command cd` run or reach
+  something else and move nothing). A `cd` inside a pipeline runs in a
+  subshell. `( … )` and `$( … )` scope it.
+- A floor: the guard-file checks and the mount-link rule are always also
+  judged from the payload `cwd`, whatever the tracker says, so a `cd` never
+  lowers their verdict (`cd sub && rm bin/hooks/guard_bash.py` is denied).
 - A `cd` operand is chained logically, as `cd` (`-L`) does; `cd -P` resolves
   symlinks. A target with a `..` part is resolved the way the kernel walks
   it, from the real directory: after `cd projects/<repo>`, `../x` lies beside

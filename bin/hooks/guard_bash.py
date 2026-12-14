@@ -52,6 +52,9 @@ THREE LAYERS (see docs/security-model.md)
   the kernel does. Inside one && chain a cd succeeded; across ; a line
   break, & or || it may have failed, so what follows is judged from every
   directory the chain went through (strictest wins, at most 8).
+  Only the shell's own cd counts (first word exactly ``cd``; not ``env cd``
+  or ``sudo cd``). The guard-file and mount-link checks are always also
+  judged from the payload cwd, so a cd never lowers them.
   ``cd X || exit`` (not in the background) leaves the shell in X. When the
   directory cannot be known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined
   by any other || or followed by &), a plain relative redirection or tee
@@ -584,7 +587,7 @@ def _strip_wrappers(words):
 
 
 class _Stage:
-    __slots__ = ("cmd", "args", "targets", "agent")
+    __slots__ = ("first", "cmd", "args", "targets", "agent")
 
     def __init__(self, tokens):
         words, targets, agent = [], [], False
@@ -615,6 +618,7 @@ class _Stage:
                 continue
             words.append(t)
             i += 1
+        self.first = words[0] if words else ""  # before any wrapper is stripped
         words = _strip_wrappers(words)
         self.cmd = os.path.basename(words[0]) if words else ""
         self.args = words[1:]
@@ -733,11 +737,18 @@ class _Context:
     command the tool received).
     """
 
-    __slots__ = ("dirs", "depth")
+    __slots__ = ("dirs", "depth", "floor")
 
-    def __init__(self, dirs, depth=0):
+    def __init__(self, dirs, depth=0, floor=None):
         self.dirs = dirs
         self.depth = depth
+        self.floor = floor if floor is not None else dirs.cands[0]
+
+
+def _floored(dirs, floor):
+    """*dirs* plus the payload cwd: the guard-file and mount-link rules always
+    judge from it too, so a cd can never lower their verdict."""
+    return _Dirs(tuple(dict.fromkeys(dirs.cands + (floor,))), dirs.unknown)
 
 
 # Where an earlier cd leaves the shell (#62). The pipelines are walked in order
@@ -792,9 +803,11 @@ def _cd_destination(tok, physical, cwd):
 def _after_cd(st, dirs, uncertain):
     """The directories after the simple command *st* run from *dirs*;
     *uncertain* when the cd is joined to its neighbour by || or followed by &."""
-    if st.cmd in _DIRECTORY_STACK_CMDS:
+    # Only the shell's own cd moves the shell: env cd, sudo cd, /usr/bin/cd,
+    # command cd and the like run or reach something else.
+    if st.first in _DIRECTORY_STACK_CMDS:
         return _Dirs(dirs.cands, True)
-    if st.cmd != "cd":
+    if st.first != "cd":
         return dirs
     tok, physical = _cd_operand(st.args)
     if tok is None:
@@ -873,13 +886,16 @@ def _write_targets(located):
             previous_agent = st.agent
 
 
-def _target_decisions(policy, tok, agent, dirs, payload, ws_root):
+def _target_decisions(policy, tok, agent, dirs, payload, ws_root, floor):
     """Decisions for a write target *tok* the shell may resolve from *dirs*:
     a guard file is denied, anything else goes through the write policy. A
-    plain relative target under an unknown directory is denied."""
+    plain relative target under an unknown directory is denied. The guard
+    files are also judged from the payload cwd (*floor*)."""
     if dirs.unknown and _needs_cwd(tok):
         return [_unknown_cwd_denial(policy, tok)]
     out = []
+    if any(policy.is_guard_target(p, ws_root) for p in _relative_paths(tok, _floored(dirs, floor))):
+        out.append(policy.deny(_guard_message(tok)))
     for path in _relative_paths(tok, dirs):
         if policy.is_guard_target(path, ws_root):
             out.append(policy.deny(_guard_message(tok)))
@@ -979,10 +995,12 @@ def _is_mount_folder_target(path, ws_root, policy):
     return any(policy.is_under(i, b) for i in idents for b in bases)
 
 
-def _command_decisions(located, ws_root, policy):
-    """ln into the mount folders, and write verbs on the guard files."""
+def _command_decisions(located, ws_root, policy, floor):
+    """ln into the mount folders, and write verbs on the guard files, judged
+    from the tracked directories and always from the payload cwd (*floor*)."""
     out = []
-    for stages, dirs in located:
+    for stages, tracked in located:
+        dirs = _floored(tracked, floor)
         for st in stages:
             dests = {_ln_destination(st, c) for c in dirs.cands} if st.cmd == "ln" else ()
             if any(d and _is_mount_folder_target(d, ws_root, policy) for d in dests):
@@ -1080,7 +1098,7 @@ def _nested_decisions(located, payload, ws_root, policy, ctx):
                     )
                 )
                 continue
-            nested = _Context(dirs, ctx.depth + 1)
+            nested = _Context(dirs, ctx.depth + 1, ctx.floor)
             out.append(_evaluate(inner, payload, ws_root, policy, None, nested))
     return out
 
@@ -1095,13 +1113,13 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None)
     out = []
     for per_line in _readings(code):
         located = list(_located_pipelines(code, ctx, per_line))
-        out.extend(_command_decisions(located, ws_root, policy))
+        out.extend(_command_decisions(located, ws_root, policy, ctx.floor))
         if not per_line:
             out.extend(_nested_decisions(located, payload, ws_root, policy, ctx))
         for tok, agent, dirs in _write_targets(located):
-            out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
+            out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root, ctx.floor))
         if dialect is not None:
-            out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect))
+            out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect, ctx.floor))
     return out
 
 
@@ -1141,25 +1159,26 @@ def _dialect_readings(pipelines, dialect):
             previous_agent = st.agent
 
 
-def _dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy):
+def _dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy, floor):
     out = []
+    floored = _floored(dirs, floor)
     for tok in reading.links:
-        if any(_is_mount_folder_target(p, ws_root, policy) for p in _relative_paths(tok, dirs)):
+        if any(_is_mount_folder_target(p, ws_root, policy) for p in _relative_paths(tok, floored)):
             out.append(policy.deny(_LINK_MOUNT_MESSAGE))
     for tok in reading.operands:
-        if any(policy.is_guard_target(p, ws_root) for p in _relative_paths(tok, dirs)):
+        if any(policy.is_guard_target(p, ws_root) for p in _relative_paths(tok, floored)):
             out.append(policy.deny(_guard_message(tok)))
     agent = reading.agent or previous_agent
     for tok in reading.writes:
-        out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
+        out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root, floor))
     return out
 
 
-def _dialect_decisions(located, payload, ws_root, policy, dialect):
+def _dialect_decisions(located, payload, ws_root, policy, dialect, floor):
     out = []
     for stages, dirs in located:
         for reading, previous_agent in _dialect_readings([stages], dialect):
-            out.extend(_dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy))
+            out.extend(_dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy, floor))
     return out
 
 
