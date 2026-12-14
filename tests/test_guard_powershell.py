@@ -59,6 +59,56 @@ def test_guard_bash_reads_a_powershell_payload(tmp_path, command, decision):
 
 
 @pytest.mark.parametrize(
+    "command,decision",
+    [
+        # & is PowerShell's call operator: splitting on it changes nothing here.
+        ("& 'tool.exe' arg", None),
+        ("& 'C:\\tools\\gen.exe' --out x > out.txt", None),
+        ("& git push -f origin main", "deny"),
+    ],
+)
+def test_the_call_operator_keeps_its_verdict(tmp_path, command, decision):
+    assert _powershell(command, tmp_path) == decision
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "cd {out}; Set-Content -Path passwd -Value x",
+        "cd {out}; echo x > passwd",
+        "cd projects; New-Item -ItemType SymbolicLink -Path x -Target ~",
+    ],
+)
+def test_a_cmdlet_after_cd_resolves_against_the_new_directory(tmp_path, template):
+    ws, outside = tmp_path / "ws", tmp_path / "elsewhere"
+    (ws / "projects").mkdir(parents=True)
+    outside.mkdir()
+    command = template.format(out=str(outside).replace("\\", "/"))
+    assert _powershell(command, ws) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["bash -c 'echo K=v > .env'", "bash -c 'git push -f origin main'", "sh -c 'rm -rf /'"],
+)
+def test_a_nested_bash_c_is_read_as_posix(tmp_path, command):
+    assert _powershell(command, tmp_path) == "deny"
+
+
+def test_a_recursive_remove_item_inside_a_multiline_quote_is_still_read(tmp_path):
+    """Both readings of a quoted word that spans lines are judged, as for Bash."""
+    assert _powershell('Write-Host "a\nRemove-Item -Recurse C:\\\n"', tmp_path) == "deny"
+
+
+def test_pwsh_c_stays_unread(tmp_path):
+    assert _powershell("pwsh -c 'Set-Content -Path .env -Value x'", tmp_path) is None
+
+
+def test_a_cmdlet_write_after_an_unknown_cd_is_denied(tmp_path):
+    assert _powershell("cd $dir; Set-Content -Path out.txt -Value x", tmp_path) == "deny"
+
+
+@pytest.mark.parametrize(
     "command",
     [
         # A backslash is a path separator, not an escape: sub\.env is sub/.env.
