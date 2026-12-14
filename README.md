@@ -57,6 +57,10 @@ mai sync
 # 7. Open this directory in your IDEs and start working
 ```
 
+<p align="center">
+  <img src="docs/assets/mAIcelium-project-flow.png" alt="Project plug/unplug flow" width="720" />
+</p>
+
 ## Workspace structure
 
 ```
@@ -111,6 +115,10 @@ mAIcelium/
 | **Cursor** | Code implementation | Symlinks in `.cursor/rules/` and `.cursor/skills-cursor/` |
 | **Claude Code** | Planning, architecture, analysis | Symlinks in `.claude/skills/` (native skill discovery) + generated `.claude/rules/maicelium/` for rules, `.claude/projects-context.md` for project rules |
 | **Antigravity** | Refactoring, review, scoped tasks | Symlinks in `.agents/` (rules, skills, workflows, MCP) |
+
+<p align="center">
+  <img src="docs/assets/mAIcelium-ide-discovery.png" alt="IDE discovery mechanisms" width="720" />
+</p>
 
 ## Documentation
 
