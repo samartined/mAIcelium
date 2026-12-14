@@ -244,6 +244,9 @@ When `bin/sync_symlinks.py` finds a reflection that is a real file/directory
 instead of a symlink (typically leftover content from before the layer model),
 it prints a drift report at the end of the run and takes no destructive
 action (`--check-only` lists drift read-only and exits 1 when there is any).
+A real directory with no entries at all is not drift: the sync replaces it
+with the layer's link, or removes it from `mesh/skills/_common|_domains/` when
+no layer claims it.
 Two outcomes:
 
 - **identical drift** — reflection matches the layer byte-for-byte. Re-run

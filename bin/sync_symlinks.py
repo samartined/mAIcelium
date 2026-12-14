@@ -38,7 +38,7 @@ from _lib.workspace import load_workspace_section
 @dataclasses.dataclass
 class Action:
     """Single side-effecting operation to bring the workspace into sync."""
-    kind: str  # "link" | "unlink" | "mkdir" | "rmtree" | "warn" | "drift"
+    kind: str  # "link" | "unlink" | "mkdir" | "rmdir" | "rmtree" | "warn" | "drift"
     src: str = ""
     dst: str = ""
     note: str = ""
@@ -107,6 +107,16 @@ def _deep_equal(a, b):
 
 # ── Planning helpers ────────────────────────────────────────────────────────
 
+def _is_empty_real_dir(path):
+    """True if `path` is a real directory (not a link or junction) with no entries."""
+    if os.path.islink(path) or detect_junction(path) or not os.path.isdir(path):
+        return False
+    try:
+        return not os.listdir(path)
+    except OSError:
+        return False
+
+
 def _broken_unlink_actions(directory, maxdepth=None, label=""):
     """Emit unlink actions for every dangling symlink under directory."""
     actions = []
@@ -121,6 +131,9 @@ def _safe_link_actions(src_abs, dst_abs, fix_drift, root,
 
     - If already correct: return [] (no-op).
     - If stale symlink: return [link] (overwrites).
+    - If a real directory with no entries at all: [rmdir, link]. Older `init`
+      versions left such placeholders (#63); there is nothing in them to lose,
+      so they are not drift.
     - If real file/dir matching content: drift detection.
         - identical + fix_drift: rmtree/unlink + link
         - identical + not fix_drift: [drift identical]
@@ -137,6 +150,13 @@ def _safe_link_actions(src_abs, dst_abs, fix_drift, root,
     if _is_correct_relative_symlink(dst_abs, src_abs):
         return actions
     if os.path.islink(dst_abs):
+        actions.append(Action(
+            kind="link", src=src_abs, dst=dst_abs,
+            target_is_directory=target_is_directory,
+        ))
+        return actions
+    if _is_empty_real_dir(dst_abs):
+        actions.append(Action(kind="rmdir", dst=dst_abs, note="empty placeholder"))
         actions.append(Action(
             kind="link", src=src_abs, dst=dst_abs,
             target_is_directory=target_is_directory,
@@ -316,6 +336,20 @@ def _plan_layer_materialization(root, layers, fix_drift):
         actions.append(Action(
             kind="info", note=f"Layer '{name}' materialized into mesh/ (client: {client})",
         ))
+
+    # mesh/skills/_common and _domains hold only layer reflections. An empty
+    # real folder there that no layer claims is a placeholder from an older
+    # `init` (#63): remove it, so it neither hides a native skill of the same
+    # name nor gets reflected as an empty skill. _clients/<client>/ folders are
+    # containers the sync creates and are left alone.
+    for bucket_dir in (mesh_skills_common, mesh_skills_domain):
+        if not os.path.isdir(bucket_dir):
+            continue
+        for entry in sorted(os.listdir(bucket_dir)):
+            dst = os.path.join(bucket_dir, entry)
+            if os.path.normcase(dst) in claimed or not _is_empty_real_dir(dst):
+                continue
+            actions.append(Action(kind="rmdir", dst=dst, note="orphan placeholder"))
 
     return actions
 
@@ -693,6 +727,10 @@ def plan_phase2(root, conventions, mcp_source):
     actions.extend(_plan_rules_for(agents_rules, root))
 
     # 6. Native + _common + _domains + _clients skills → .cursor/skills-cursor/
+    # Its broken links were cleaned in phase 1, before phase 1 removed orphan
+    # placeholders; clean again so no link to a removed one survives the run.
+    actions.extend(_broken_unlink_actions(
+        os.path.join(root, ".cursor", "skills-cursor"), label=".cursor/skills-cursor"))
     actions.extend(_plan_skills_for(
         os.path.join(root, ".cursor", "skills-cursor"), root))
 
@@ -758,6 +796,9 @@ def _print_action(action):
     elif action.kind == "unlink":
         suffix = f" [{action.note}]" if action.note else ""
         print(f"  unlink: {action.dst}{suffix}")
+    elif action.kind == "rmdir":
+        suffix = f" [{action.note}]" if action.note else ""
+        print(f"  rmdir: {action.dst}{suffix}")
     elif action.kind == "rmtree":
         suffix = f" [{action.note}]" if action.note else ""
         print(f"  rmtree: {action.dst}{suffix}")
@@ -795,6 +836,12 @@ def execute(actions, dry_run=False):
             try:
                 if os.path.islink(action.dst) or os.path.lexists(action.dst):
                     os.unlink(action.dst)
+            except OSError:
+                pass
+        elif action.kind == "rmdir":
+            # Never recursive: only an empty real directory goes.
+            try:
+                os.rmdir(action.dst)
             except OSError:
                 pass
         elif action.kind == "rmtree":

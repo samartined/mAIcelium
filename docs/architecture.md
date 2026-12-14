@@ -207,7 +207,7 @@ It first checks that symlinks can be created (if not, it exits with code 2 and a
 Phase 1 writes into `mesh/`:
 
 1. Removes dangling symlinks in `.cursor/rules/` and `.cursor/skills-cursor/`, and (up to three levels deep) in `mesh/layers/`, `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/`
-2. Materializes each layer registered under `mesh_layers:` (see [Mesh layers](#mesh-layers)): links `mesh/layers/<name>` to the registered path, then links the layer's skills and rules into `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/`. A real file or folder already in the way is reported as drift, and when two layers ship the same path the first registered wins with a `Layer collision` warning
+2. Materializes each layer registered under `mesh_layers:` (see [Mesh layers](#mesh-layers)): links `mesh/layers/<name>` to the registered path, then links the layer's skills and rules into `mesh/skills/{_common,_domains,_clients}/` and `mesh/rules/{_domains,_clients}/`. A real file or folder already in the way is reported as drift, except a folder with no entries at all, which is replaced by the layer's link in the same run; when two layers ship the same path the first registered wins with a `Layer collision` warning. An empty real folder directly under `mesh/skills/_common/` or `mesh/skills/_domains/` that no layer claims (a placeholder left by an older `init`) is removed
 
 Phase 2 reflects `mesh/` outward:
 
