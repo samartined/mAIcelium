@@ -356,7 +356,7 @@ python3 bin/remove_project.py my-api
 ```
 
 - Shows active projects if no name is provided
-- Removes all `<name>--*` symlinks from `.cursor/rules/`, `.cursor/skills/`, `.cursor/skills-cursor/`, `.claude/skills/`, `.agents/rules/` and `.agents/skills/`
+- Removes all `<name>--*` symlinks from `.cursor/rules/`, `.cursor/skills/`, `.cursor/skills-cursor/`, `.claude/skills/`, `.agents/rules/` and `.agents/skills/`, except mesh reflections (links into `mesh/rules/` or `mesh/skills/`): a layer or skill domain with the same name is reflected under the same prefix, and its links stay
 - Removes the `projects/<name>` symlink only — **never the target directory**
 - Updates `WORKSPACE.md` and `.claude/projects-context.md`
 

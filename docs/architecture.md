@@ -183,7 +183,7 @@ sequenceDiagram
     participant Claude as projects-context.md
 
     User->>Script: remove_project.py my-api
-    Script->>FS: Remove my-api--* symlinks from .cursor/rules, .cursor/skills, .cursor/skills-cursor, .claude/skills, .agents/rules and .agents/skills
+    Script->>FS: Remove my-api--* symlinks from .cursor/rules, .cursor/skills, .cursor/skills-cursor, .claude/skills, .agents/rules and .agents/skills (links into mesh/ stay)
     Script->>FS: Remove projects/my-api symlink only
     Note over FS: Original repo at ~/dev/my-api is untouched
     Script->>FS: Remove .agents/projects/my-api/
