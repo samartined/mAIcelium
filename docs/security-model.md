@@ -206,9 +206,26 @@ unlisted wrappers bypass it. The module docstring lists the known gaps.
 
 Every redirection target (`>`, `>>`, `>|`, `&>`, `&>>`, `>& file`) and every
 `tee` argument is resolved and checked by `_policy.decide`:
-- relative targets are resolved against the payload `cwd`;
+- relative targets are resolved against the tracked directory (below);
 - `~` and `$HOME` are expanded;
 - targets with other variables, globs or command substitution are not resolved.
+
+**The tracked directory** starts at the payload `cwd` and follows the `cd`s of
+the command, in order (#62). It applies to this layer and to the next one
+(`ln`, guard files, and the PowerShell cmdlets).
+- `&&`, `;` and a line break all mean "then": a `cd` is assumed to succeed.
+- A `cd` counts only as a whole simple command; a `cd` inside a pipeline runs
+  in a subshell. `( … )` and `$( … )` scope it.
+- After `cd "$D"`, `cd $(…)`, a glob, `cd -`, `pushd`, `popd`, or a `cd`
+  joined to its neighbour by `||` or followed by `&`, the directory is
+  unknown. An absolute `cd` makes it known again.
+- With an unknown directory, a relative redirection or `tee` target (or a
+  PowerShell cmdlet's write target) is denied with a hint to write it as an
+  absolute path. A relative `ln` or guard-file operand is not judged.
+
+Not tracked: a `cd` inside `{ …; }`, an `if`/`while` body or a function,
+`CDPATH`, a `cd` that fails (`false && cd /tmp; …`), `git -C`, `make -C`,
+`env -C`, and PowerShell's `Set-Location` under names other than `cd`.
 
 Who produced the bytes decides how a protected name is treated:
 
@@ -370,10 +387,10 @@ Accepted or mitigated, but not closed:
   herestring, `echo` and `printf` count as agent content, so other producers
   writing to a protected name are an ask, not a deny.
 - **`guard_bash` reads the command text only:**
-  - it does not track cwd changes inside the command (`cd projects && ln -s ~ x`).
-    Every relative write target (redirections, `tee`, `ln`, write verbs on guard
-    files) is resolved against the payload `cwd`, so a `cd` earlier in the same
-    command is ignored (#62);
+  - it follows a literal `cd` for the write destinations only; the pattern
+    rules do not (`cd /etc && rm -rf foo` is not blocked), and the `cd` forms
+    listed under [the tracked directory](#2-destinations-through-the-write-policy)
+    are not tracked;
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
 - **Segment splitting and wrapped commands have gaps** (all open issues):

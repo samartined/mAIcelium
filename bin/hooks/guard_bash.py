@@ -15,8 +15,9 @@ It is INHERENTLY BYPASSABLE because:
   - Shell expansion happens after this check (environment variables, command
     substitution, process substitution, eval, base64 decoding, etc.).
   - Quoting styles can be chosen to defeat any literal regex.
-  - Operand splitting across cd/subshells is invisible here (e.g.
-    ``cd /etc && rm -rf foo`` is a known gap, documented in the tests).
+  - The pattern rules do not follow a cd (e.g. ``cd /etc && rm -rf foo`` is
+    a known gap, documented in the tests); only the destinations in layers 2
+    and 3 do.
   - A malicious user could construct an infinite number of equivalent encodings.
 
 The hook FAILS CLOSED (logged to .claude/hook-failures.log):
@@ -44,6 +45,12 @@ THREE LAYERS (see docs/security-model.md)
   3. Mounts and guard files: ``ln`` into <ws>/projects/ or <ws>/mesh/ and
      write verbs on bin/hooks/*.py, bin/py.sh, bin/py.cmd or the workspace's
      .claude/settings*.json are denied.
+  Layers 2 and 3 resolve a relative path against the directory an earlier
+  ``cd`` in the same command left the shell in (#62), starting from the
+  payload cwd. When that directory cannot be known (``cd "$D"``, ``cd -``,
+  pushd/popd, a cd joined by || or followed by &), a relative redirection or
+  tee target is denied with a hint to write it as an absolute path, and a
+  relative ``ln`` or guard-file operand is not judged.
 
 COVERED (common literal destructive cases — best-effort, NOT guaranteed
 false-positive-free or complete)
@@ -97,12 +104,15 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
     :refs/heads/main). refs/tags/main is a tag, not the branch.
   * Low-level disk ops (mkfs, dd)
   * chmod 777
+  * Relative write destinations after a literal cd (``cd /etc && echo x >
+    passwd``, ``cd projects && ln -s ~ x``): see THREE LAYERS above.
 
 DOCUMENTED GAPS (not blocked — known best-effort limit)
 -------------------------------------------------------
   * T=/etc; rm -rf $T          (variable indirection)
   * rm -rf $(echo /etc)        (command substitution)
-  * cd /etc && rm -rf foo      (cwd tracking)
+  * cd /etc && rm -rf foo      (the rm rule does not follow a cd; the
+                                destinations of layers 2 and 3 do)
   * echo /etc | xargs rm -rf   (piped operands)
   * find /etc -delete           (non-rm deletion)
   * sudo -u root rm -rf /      (sudo/doas flag that takes a SEPARATE value
@@ -119,6 +129,13 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
   * git push -f ; git push -f origin ; git push --mirror origin
                                (no refspec names the destination: it depends
                                 on the current branch, or covers every branch)
+  * if x; then cd /etc; fi; echo x > passwd ; { cd /etc; } ; f() { cd /etc; }
+    false && cd /tmp; echo x > a ; git -C /etc ... ; make -C /etc ;
+    env -C /etc ... ; CDPATH=/etc cd x ; Set-Location /etc (PowerShell)
+                               (a cd inside a compound command or function
+                                body is not tracked; a cd is assumed to
+                                succeed; other ways to change directory are
+                                not read)
   * git push --prune origin 'refs/heads/*:refs/heads/*'
                                (deletes remote branches that no refspec names;
                                 --mirror and --all likewise name none)
@@ -438,9 +455,10 @@ def _tokens(line):
     return out
 
 
-def _pipelines(code):
-    """Yield each pipeline as a list of stages (lists of tokens). Lines that
-    shlex cannot parse (unbalanced quotes) are skipped: this layer is a
+def _sequence(code):
+    """Yield the command in order: ("pipeline", [stage tokens, ...]) and
+    ("sep", operator) for && || ; & ( ), with "\\n" after every line. Lines
+    that shlex cannot parse (unbalanced quotes) are skipped: this layer is a
     speed-bump, and the pattern rules above still saw them."""
     for line in code.split("\n"):
         try:
@@ -453,7 +471,8 @@ def _pipelines(code):
                 if stage:
                     pipeline.append(stage)
                 if pipeline:
-                    yield pipeline
+                    yield "pipeline", pipeline
+                yield "sep", t
                 pipeline, stage = [], []
             elif t in _PIPES:
                 pipeline.append(stage)
@@ -463,7 +482,15 @@ def _pipelines(code):
         if stage:
             pipeline.append(stage)
         if pipeline:
-            yield pipeline
+            yield "pipeline", pipeline
+        yield "sep", "\n"
+
+
+def _pipelines(code):
+    """Yield each pipeline as a list of stages (lists of tokens)."""
+    for kind, value in _sequence(code):
+        if kind == "pipeline":
+            yield value
 
 
 def _strip_wrappers(words):
@@ -534,8 +561,8 @@ def _stages(code):
         yield [_Stage(st) for st in pipeline]
 
 
-def _resolve(tok, cwd):
-    """Absolute path for a shell word, or None when it cannot be known
+def _expand(tok):
+    """*tok* with ~ and $HOME expanded, or None when it cannot be known
     statically (variables other than $HOME, globs, command substitution)."""
     if not tok or tok == "-" or tok.startswith("/dev/"):
         return None
@@ -548,9 +575,26 @@ def _resolve(tok, cwd):
             break
     if any(c in _UNRESOLVABLE for c in tok):
         return None
+    return tok
+
+
+def _resolve(tok, cwd):
+    """Absolute path for a shell word, or None when it cannot be known
+    statically: see ``_expand``, or a relative word while *cwd* is None."""
+    tok = _expand(tok)
+    if tok is None:
+        return None
     if not os.path.isabs(tok):
+        if cwd is None:
+            return None
         tok = os.path.join(cwd, tok)
     return os.path.abspath(tok)
+
+
+def _needs_cwd(tok):
+    """True if *tok* is a relative path the shell resolves against its cwd."""
+    tok = _expand(tok)
+    return tok is not None and not os.path.isabs(tok)
 
 
 def _payload_cwd(payload):
@@ -575,25 +619,90 @@ class _Context:
         self.depth = depth
 
 
+# Where an earlier cd leaves the shell (#62). The pipelines are walked in order
+# and the directory is carried along: && ; and a line break all mean "then",
+# assuming the previous command succeeded. A cd counts only as a whole simple
+# command (a cd inside a pipeline runs in a subshell), and ( ... ) scopes it,
+# which also covers $( ... ). The directory becomes unknown (None) after a cd
+# whose operand is not a literal, cd -, pushd, popd, and a cd joined to its
+# neighbour by || or followed by &. A relative cd from an unknown directory
+# stays unknown; an absolute one makes it known again.
+_CD_OPTIONS = frozenset({"-L", "-P", "-e", "-@"})
+_DIRECTORY_STACK_CMDS = frozenset({"pushd", "popd"})
+
+
+def _cd_destination(args, cwd):
+    """Where ``cd <args>`` from *cwd* leads, or None when it cannot be known."""
+    operands = list(args)
+    while operands and operands[0] in _CD_OPTIONS:
+        operands.pop(0)
+    if operands and operands[0] == "--":
+        operands.pop(0)
+    if not operands:
+        return os.path.expanduser("~")
+    if len(operands) > 1:
+        return None
+    tok = operands[0]
+    if tok.startswith("~") and tok != "~" and not tok.startswith("~/"):
+        return None  # ~user
+    return _resolve(tok, cwd)
+
+
+def _after_simple_command(st, cwd, before, after):
+    """The directory after the simple command *st*, run from *cwd*, between
+    the separators *before* and *after*."""
+    if st.cmd in _DIRECTORY_STACK_CMDS:
+        return None
+    if st.cmd != "cd":
+        return cwd
+    if before == "||" or after in ("||", "&"):
+        return None
+    return _cd_destination(st.args, cwd)
+
+
 def _located_pipelines(code, ctx):
     """Yield (stages, cwd) for every pipeline of *code*, with the directory
-    its relative paths resolve against."""
-    for stages in _stages(code):
-        yield stages, ctx.cwd
+    its relative paths resolve against (None when it cannot be known)."""
+    items = list(_sequence(code))
+    cwd, saved, before = ctx.cwd, [], None
+    for n, (kind, value) in enumerate(items):
+        if kind == "sep":
+            if value == "(":
+                saved.append(cwd)
+            elif value == ")" and saved:
+                cwd = saved.pop()
+            before = value
+            continue
+        stages = [_Stage(st) for st in value]
+        yield stages, cwd
+        if len(stages) == 1:
+            after = items[n + 1][1] if n + 1 < len(items) else None
+            cwd = _after_simple_command(stages[0], cwd, before, after)
+        before = None
 
 
 def _write_targets(located):
-    """Yield (token, path, agent_content) for every redirection and tee target."""
+    """Yield (token, path, agent_content, cwd) for every redirection and tee
+    target, with the directory the shell resolves it against."""
     for stages, cwd in located:
         previous_agent = False
         for st in stages:
             for tok in st.targets:
-                yield tok, _resolve(tok, cwd), st.agent
+                yield tok, _resolve(tok, cwd), st.agent, cwd
             if st.cmd == "tee":
                 for tok in st.args:
                     if not tok.startswith("-"):
-                        yield tok, _resolve(tok, cwd), previous_agent
+                        yield tok, _resolve(tok, cwd), previous_agent, cwd
             previous_agent = st.agent
+
+
+def _unknown_cwd_denial(policy, tok):
+    return policy.deny(
+        f"Blocked: shell output to '{tok}' after a `cd` whose directory cannot be "
+        f"known here (a variable or substitution, `cd -`, pushd/popd, or a cd "
+        f"joined by || or &). Write the target as an absolute path.",
+        policy.PERIMETER,
+    )
 
 
 def _target_decision(policy, tok, path, agent, payload, ws_root):
@@ -663,7 +772,7 @@ def _ln_destination(st, cwd):
         return _resolve(target_dir, cwd)
     if len(operands) >= 2:
         return _resolve(operands[-1], cwd)
-    if len(operands) == 1:
+    if len(operands) == 1 and cwd is not None:
         return os.path.abspath(cwd)
     return None
 
@@ -713,8 +822,10 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None)
         ctx = _Context(_payload_cwd(payload))
     located = list(_located_pipelines(code, ctx))
     out = _command_decisions(located, ws_root, policy)
-    for tok, path, agent in _write_targets(located):
+    for tok, path, agent, cwd in _write_targets(located):
         if path is None:
+            if cwd is None and _needs_cwd(tok):
+                out.append(_unknown_cwd_denial(policy, tok))
             continue
         if policy.is_guard_target(path, ws_root):
             out.append(policy.deny(_guard_message(tok)))
@@ -763,7 +874,9 @@ def _dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, p
     agent = reading.agent or previous_agent
     for tok in reading.writes:
         path = _resolve(tok, cwd)
-        if path is not None and not policy.is_guard_target(path, ws_root):
+        if path is None and cwd is None and _needs_cwd(tok):
+            out.append(_unknown_cwd_denial(policy, tok))
+        elif path is not None and not policy.is_guard_target(path, ws_root):
             out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
     return out
 

@@ -2028,6 +2028,153 @@ def test_guard_bash_relative_targets_use_payload_cwd(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# guard_bash.py — relative targets follow an earlier cd (#62)
+# ---------------------------------------------------------------------------
+
+
+def _cd_ws(tmp_path):
+    """A workspace and a directory outside every write root."""
+    ws, outside = tmp_path / "ws", tmp_path / "elsewhere"
+    ws.mkdir()
+    outside.mkdir()
+    return ws, _p(outside)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "cd {out} && echo x > passwd",
+        "cd {out}; echo x | tee cron.d/evil",
+        "(cd {out} && echo x > passwd)",
+        "cd {out}\necho x > passwd",
+        "cd -P -- {out} && echo x > passwd",
+        "cd {out} && cd sub && echo x > passwd",
+        "cd {out} >/dev/null && echo x > passwd",
+    ],
+)
+def test_guard_bash_relative_target_after_cd_outside_the_roots_is_denied(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    result = _bash(template.format(out=out), ws)
+    assert _is_block(result), template
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_relative_target_after_cd_into_git_gets_writes_decision(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    bash = _bash("cd .git && echo x > config", ws)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(ws / ".git" / "config", ws))
+
+
+def test_guard_bash_ln_after_cd_into_projects_is_denied(tmp_path):
+    (tmp_path / "projects").mkdir()
+    result = _bash("cd projects && ln -s ~ x", tmp_path)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd bin/hooks && rm guard_write.py",
+        "cd bin && cd hooks && echo x > guard_bash.py",
+        "cd bin/hooks && cp /tmp/x.py _policy.py",
+    ],
+)
+def test_guard_bash_guard_file_after_cd_is_denied(tmp_path, command):
+    (tmp_path / "bin" / "hooks").mkdir(parents=True)
+    result = _bash(command, tmp_path)
+    assert _is_block(result), command
+    assert "guard file" in _reason(result)
+
+
+def test_guard_bash_relative_target_after_cd_into_a_root_is_allowed(tmp_path):
+    """Judged against the payload cwd, ../before.txt looked outside the roots."""
+    ws, tmp_root = tmp_path / "ws", tmp_path / "tmproot"
+    ws.mkdir()
+    (tmp_root / "x").mkdir(parents=True)
+    env = {"MAICELIUM_TMP_ROOTS": str(tmp_root)}
+    command = f"cd {_p(tmp_root / 'x')} && ls > ../before.txt"
+    assert _decision(_bash(command, ws, env=env)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'cd "$D" && echo x > out.txt',
+        "cd $(mktemp -d) && make > build.log",
+        "cd dir* && echo x > out.txt",
+        "cd - && echo x > out.txt",
+        "pushd sub && echo x > out.txt",
+        "popd; echo x > out.txt",
+        "cd sub || true; echo x > out.txt",
+        "true || cd sub; echo x > out.txt",
+        "cd sub & echo x > out.txt",
+        'cd "$D" && cd sub && echo x > out.txt',
+        "cd a b && echo x > out.txt",
+    ],
+)
+def test_guard_bash_relative_target_after_an_unknown_cd_is_denied(tmp_path, command):
+    result = _bash(command, tmp_path)
+    assert _is_block(result), command
+    assert "absolute path" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        'cd "$D" && echo x > {inside}',
+        'cd "$D" && cd {ws} && echo x > out.txt',
+        'cd "$D" && cp a b && mv c d && rm -f e',
+        'cd "$D" && ln -s x y',
+        'cd "$D" && ln -s x',
+        'cd "$D" && echo x > /dev/null 2>&1',
+        'cd "$D" && echo x > "$OUT"',
+    ],
+)
+def test_guard_bash_unknown_cd_leaves_the_rest_to_their_rules(tmp_path, template):
+    command = template.format(inside=_p(tmp_path / "out.txt"), ws=_p(tmp_path))
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
+def test_guard_bash_unknown_cd_still_judges_absolute_targets(tmp_path):
+    ws, out = _cd_ws(tmp_path)
+    result = _bash(f'cd "$D" && echo x > {out}/passwd', ws)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        # A subshell's cd does not leak out of it.
+        "(cd {out} && true); echo x > ok.txt",
+        "v=$(cd {out} && pwd); echo x > ok.txt",
+        # A cd inside a pipeline runs in a subshell.
+        "cd {out} | cat; echo x > ok.txt",
+        # An unbalanced ) is ignored.
+        "echo ) ; echo x > ok.txt",
+    ],
+)
+def test_guard_bash_cd_in_a_subshell_does_not_leak(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    command = template.format(out=out)
+    assert _decision(_bash(command, ws)) is None, command
+
+
+def test_guard_bash_bare_cd_goes_home(tmp_path):
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    ws.mkdir()
+    home.mkdir()
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    for command in ("cd && echo x > notes.txt", "cd ~ && echo x > notes.txt"):
+        result = _bash(command, ws, env=env)
+        assert _is_block(result), command
+        assert "mai add" in _reason(result)
+
+
+# ---------------------------------------------------------------------------
 # guard_bash.py — ln into the mount folders, write verbs on guard files (#44)
 # ---------------------------------------------------------------------------
 
