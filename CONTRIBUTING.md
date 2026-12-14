@@ -104,6 +104,10 @@ and `Branch flow` (a PR into `main` must come from `dev`).
 
 Tests that need symlinks use `@requires_symlink`; never skip a test by platform.
 
+A change to the guards (`bin/hooks/guard_bash.py`, `bin/hooks/guard_write.py`) also
+gets the review in `docs/guard-review.md`, which compares the new verdicts with
+the previous release.
+
 ## Adding a `bin/` command script
 
 Register a new command script in the `VERBS` dict in `maicelium_cli.py` so it is
