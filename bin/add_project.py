@@ -4,15 +4,16 @@
 Usage: add_project.py [--code-only] [--path <path>] [--name <name>] <path> <name>
 
 The <path> and <name> positionals may be given in either order: whichever one is an
-existing directory (resolved relative to the current directory, so a bare folder name
-with no slash also counts) is taken as the path, the other as the name. If both are
+existing directory (resolved relative to the caller's directory, which `mai` passes as
+MAICELIUM_CALLER_CWD, so a bare folder name with no slash also counts) is taken as the path, the other as the name. If both are
 existing directories, the command errors and asks for --path/--name.
 
 - Creates projects/<name> as a symlink to <path>.
 - Imports project rules into .cursor/rules/<name>--<rulename> (unless --code-only).
 - Imports project skills into .cursor/skills-cursor/<name>--<skillname> and
   .claude/skills/<name>--<skillname> (unless --code-only).
-- Appends an entry under `projects:` in WORKSPACE.md.
+- Appends an entry under `projects:` in WORKSPACE.md; with --code-only the entry
+  carries `code_only: true`, so the sync does not import them either.
 - Regenerates .claude/projects-context.md and mAIcelium.code-workspace.
 
 Python port of bin/add_project.sh.
@@ -31,8 +32,12 @@ from _lib.context import (
     regenerate_workspace_file,
 )
 from _lib.conventions import load_conventions
-from _lib.platform import create_link, resolve_root
-from _lib.workspace_writer import add_project_entry, create_workspace_template
+from _lib.platform import caller_cwd, caller_path, create_link, resolve_root
+from _lib.workspace_writer import (
+    add_project_entry,
+    create_workspace_template,
+    set_project_flag,
+)
 
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -224,7 +229,7 @@ def main(argv=None):
 
     try:
         name, raw_path = resolve_name_and_path(
-            positionals, name_flag=name_flag, path_flag=path_flag
+            positionals, name_flag=name_flag, path_flag=path_flag, base=caller_cwd()
         )
     except AmbiguousArgsError as exc:
         print(
@@ -238,7 +243,7 @@ def main(argv=None):
         return 1
 
     try:
-        repo_path = os.path.realpath(raw_path)
+        repo_path = os.path.realpath(caller_path(raw_path))
     except OSError:
         repo_path = ""
 
@@ -286,6 +291,9 @@ def main(argv=None):
         print("  Skipping rules/skills import (--code-only)")
 
     _update_workspace_md(root, name, repo_path)
+    if code_only:
+        # Remembered, so the sync does not import them later (#75).
+        set_project_flag(root, name, "code_only", "true")
 
     regenerate_claude_context(root)
     print("  Claude project context updated")

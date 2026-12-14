@@ -109,3 +109,46 @@ def test_wrong_positional_count_raises_valueerror():
         resolve_name_and_path(["only-one"])
     with pytest.raises(ValueError):
         resolve_name_and_path(["a", "b", "c"])
+
+
+# ── base directory for the existing-directory test (#72) ─────────────────────
+
+
+def test_base_decides_which_bare_positional_is_the_path(tmp_path, monkeypatch):
+    """`mai` runs scripts from the workspace root; the caller's folder is the base."""
+    caller = tmp_path / "caller"
+    (caller / "repo").mkdir(parents=True)
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.chdir(root)
+
+    assert resolve_name_and_path(["repo", "demo"], base=str(caller)) == ("demo", "repo")
+    assert resolve_name_and_path(["demo", "repo"], base=str(caller)) == ("demo", "repo")
+
+
+def test_base_ignores_a_same_named_folder_in_the_process_directory(tmp_path, monkeypatch):
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    root = tmp_path / "root"
+    (root / "demo").mkdir(parents=True)
+    (caller / "repo").mkdir()
+    monkeypatch.chdir(root)
+
+    # Without a base "demo" (in the process directory) would also count as a dir.
+    assert resolve_name_and_path(["demo", "repo"], base=str(caller)) == ("demo", "repo")
+
+
+def test_base_expands_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "repo").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    tilde = os.path.join("~", "repo")
+
+    assert resolve_name_and_path(["demo", tilde], base=str(tmp_path)) == ("demo", tilde)
+
+
+def test_no_base_keeps_the_process_directory(tmp_path, monkeypatch):
+    (tmp_path / "repo").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert resolve_name_and_path(["repo", "demo"], base=None) == ("demo", "repo")
