@@ -74,6 +74,35 @@ covered by fixtures and stays dependency-free.
   requirements (Developer Mode, `mai.cmd`, `bin\py.cmd`) in its Prerequisites, but
   has no Windows-native section with the flow walked through step by step. [planned]
 
+### Guard follow-ups (after 0.5.11)
+
+Found while reviewing #130; not filed as issues yet. Each verdict below was checked
+against `guard_bash.py` on `dev` at 0.5.11, in a scratch workspace.
+
+- **The `rm` rule does not follow a `cd`** — `cd /etc && rm -rf foo` is allowed. It
+  is the part of #62 still open, and a documented gap. Shape agreed for it: when a
+  recursive forced `rm` runs after a `cd` in the same `&&` chain with a relative
+  operand, resolve the operand against the tracked directory and deny only when it
+  is outside every write root and its absolute form matches the existing `rm`
+  rule. [planned]
+- **Operand order changes the `rm` verdict** — `rm -rf foo /etc` is allowed, while
+  `rm -rf /etc foo` is denied. [idea]
+- **A `#` inside a word hides the redirection** — `echo a#b > .env` is allowed,
+  while `echo a > .env` is denied. In bash `#` starts a comment only at the start of
+  a word. [idea]
+- **`command cd` and `builtin cd` are not tracked** — `command cd /etc && echo x >
+  passwd` is allowed, although both forms move the shell. The comment in
+  `_after_cd` says they do not; the code and the gaps list in the module docstring
+  should say they do. [idea]
+- **An absolute target with `..` through a symlink is resolved lexically** —
+  `echo x > <workspace>/link/../out.txt`, with `link` pointing outside the
+  workspace, is allowed; bash writes next to the link's target. [idea]
+- **An unlisted wrapper hides a `-c` string** — `timeout 60 bash -c 'echo K=v > .env'`
+  is allowed; `bash -c` alone is denied. `docs/security-model.md` already says that
+  unlisted wrappers bypass the guard. [idea]
+- **False positive on `-f` in a substitution** — `git push origin main $(git
+  rev-parse -f HEAD)` is denied as a forced push. [idea]
+
 ---
 
 ## Test-reliability audit (adversarial, 2026-06-13) — resolved
