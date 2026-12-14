@@ -2196,7 +2196,9 @@ def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
         ("cd {missing}; cd sub; echo x > bin/hooks/guard_bash.py", True),
         # After &&, what follows runs only if the cd succeeded.
         ("cd {missing} && echo x > ../out.txt", False),
-        ("cd {missing} || exit 1; echo x > ../out.txt", False),
+        # `|| exit` may sit in a body that never runs or in a subshell: both
+        # directories, as for ;
+        ("cd {missing} || exit 1; echo x > ../out.txt", True),
         # The guard files are always judged from the payload cwd too (a floor).
         ("cd {missing} && echo x > bin/hooks/guard_bash.py", True),
         ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", True),
@@ -2228,7 +2230,8 @@ def test_guard_bash_cd_that_may_fail_is_judged_from_both_directories(tmp_path, t
     result = _bash(command, ws, env=env)
     assert _is_block(result) is blocked, command
     if blocked:
-        assert "guard file" in _reason(result), command
+        expected = "guard file" if ("bin/hooks" in command or ".claude" in command) else "mai add"
+        assert expected in _reason(result), command
 
 
 @pytest.mark.parametrize(
@@ -2256,6 +2259,30 @@ def test_guard_bash_floor_and_wrapped_cd_keep_dev_verdicts(tmp_path, command):
     (ws / "bin" / "hooks").mkdir(parents=True)
     (ws / "projects").mkdir()
     assert _is_block(_bash(command, ws)), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "if false; then\ncd sub || exit 1\nfi\necho x > ../out.txt",
+        "f() {\ncd sub || exit 1\n}\necho x > ../out.txt",
+        "cd sub || exit 1 && true & echo x > ../out.txt",
+        "cd sub || exit 1; echo x > ../out.txt",
+    ],
+)
+def test_guard_bash_cd_or_exit_is_judged_from_both_directories(tmp_path, command):
+    ws = tmp_path / "ws"
+    (ws / "sub").mkdir(parents=True)
+    result = _bash(command, ws)
+    assert _is_block(result), command
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_per_line_reading_does_not_track_cd(tmp_path):
+    """The per-line reading of a multi-line quote is dev's own reading: the
+    payload cwd only."""
+    command = 'git commit -m "a\ncd x y\nold -> new\nb"'
+    assert _decision(_bash(command, tmp_path)) is None
 
 
 def test_guard_bash_cd_outside_then_semicolon_is_denied(tmp_path):

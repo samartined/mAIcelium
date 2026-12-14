@@ -55,8 +55,9 @@ THREE LAYERS (see docs/security-model.md)
   Only the shell's own cd counts (first word exactly ``cd``; not ``env cd``
   or ``sudo cd``). The guard-file and mount-link checks are always also
   judged from the payload cwd, so a cd never lowers them.
-  ``cd X || exit`` (not in the background) leaves the shell in X. When the
-  directory cannot be known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined
+  ``cd X || exit`` is judged from both directories too (the line may sit in
+  a body that never runs, or in a subshell). When the directory cannot be
+  known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined
   by any other || or followed by &), a plain relative redirection or tee
   target is denied with a hint to write it as an absolute path; the
   directories known before stay candidates for ``ln`` and the guard-file
@@ -758,10 +759,10 @@ def _floored(dirs, floor):
 #   * Inside one && chain a cd succeeded, or nothing after it ran: one
 #     directory. When the chain ends at ; a line break, & or ||, any cd of it
 #     may have failed, so what follows is judged from every directory the
-#     chain went through (option A). ``cd X || exit [n]`` keeps X: the shell
-#     does not go on when the cd fails (not ``|| return``, which does not
-#     leave a top-level shell, and not when the list is sent to the
-#     background with &).
+#     chain went through (option A), ``cd X || exit [n]`` included: the
+#     line may sit in a body that never runs, or in a subshell. A foreground
+#     ``|| exit`` only keeps the cd from counting as unknown. The per-line
+#     reading of a multi-line quote does not track cd (it is dev's reading).
 #   * The directory becomes unknown after a cd whose operand is not a literal,
 #     cd -, more than one operand, pushd, popd, and a cd joined to its
 #     neighbour by any other || or followed by &. Unknown never erases: the
@@ -820,9 +821,10 @@ def _after_cd(st, dirs, uncertain):
 
 def _leaves_on_failure(items, n):
     """True if the item at *n* is ``||`` followed by ``exit [n]``, not sent to
-    the background: when what came before fails, the shell does not go on.
-    (``return`` does not leave a top-level shell, and ``cd X || exit 1 &``
-    runs in a background subshell.)"""
+    the background: then the cd before it is not made unknown, though what
+    follows is still judged from both directories. (``return`` does not leave
+    a top-level shell, and ``cd X || exit 1 &`` runs in a background
+    subshell.)"""
     if n + 1 >= len(items) or items[n] != ("sep", "||") or items[n + 1][0] != "pipeline":
         return False
     stages = items[n + 1][1]
@@ -846,15 +848,13 @@ def _located_pipelines(code, ctx, per_line=False):
             elif value == ")":
                 if saved:
                     cur, chain = saved.pop()
-            elif value == "||" and _leaves_on_failure(items, n):
-                chain = cur  # past this point every earlier command succeeded
             elif value != "&&":
                 cur = chain  # ; newline & ||: any cd of the chain may have failed
             before = value
             continue
         stages = [_Stage(st) for st in value]
         yield stages, cur
-        if len(stages) == 1:
+        if len(stages) == 1 and not per_line:
             after = items[n + 1][1] if n + 1 < len(items) else None
             uncertain = before == "||" or (after == "||" and not _leaves_on_failure(items, n + 1)) or after == "&"
             cur = _after_cd(stages[0], cur, uncertain)

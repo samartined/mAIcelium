@@ -248,9 +248,10 @@ the command, in order (#62). It applies to this layer and to the next one
   symlinks. A target with a `..` part is resolved the way the kernel walks
   it, from the real directory: after `cd projects/<repo>`, `../x` lies beside
   the real repo.
-- `cd X || exit [n]` leaves the shell in `X`, unless the list is sent to the
-  background with `&`. `|| return` does not: at top level it fails and the
-  shell goes on.
+- `cd X || exit [n]` is judged from both directories as well, because the
+  line may sit in a body that never runs (`if`, a function) or in a subshell;
+  it only keeps the directory from becoming unknown. The per-line reading of
+  a multi-line quote does not track `cd`.
 - After `cd "$D"`, `cd $(…)`, a glob, `cd -`, more than one operand, `pushd`,
   `popd`, or a `cd` joined to its neighbour by any other `||` or followed by
   `&`, the directory is unknown. An absolute `cd` makes it known again.
