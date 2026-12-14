@@ -338,6 +338,10 @@ python3 bin/add_project.py --code-only ~/dev/my-api my-api
 - **Either order**: the positional that is an existing directory (resolved relative to
   the current directory, so a bare folder name with no slash also counts) is taken as
   the path, the other as the name. Pass `--path <path>` / `--name <name>` to be explicit.
+- **Relative paths** are read from the directory you run the command in, whether you
+  call the script directly or through `mai` (which runs it from the workspace root but
+  passes your directory along); `~` is expanded. The same holds for `add_mesh_layer.py`
+  and `add_mcp_source.py`. `WORKSPACE.md` stores the resolved absolute path.
 - **Ambiguity is a hard error**: if both positionals are existing directories, the
   command refuses to guess and asks you to use `--path`/`--name`.
   (`add_mesh_layer.py` accepts its `<path>`/`<name>` the same either-order way.)

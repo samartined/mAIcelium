@@ -4,8 +4,8 @@
 Usage: add_project.py [--code-only] [--path <path>] [--name <name>] <path> <name>
 
 The <path> and <name> positionals may be given in either order: whichever one is an
-existing directory (resolved relative to the current directory, so a bare folder name
-with no slash also counts) is taken as the path, the other as the name. If both are
+existing directory (resolved relative to the caller's directory, which `mai` passes as
+MAICELIUM_CALLER_CWD, so a bare folder name with no slash also counts) is taken as the path, the other as the name. If both are
 existing directories, the command errors and asks for --path/--name.
 
 - Creates projects/<name> as a symlink to <path>.
@@ -31,7 +31,7 @@ from _lib.context import (
     regenerate_workspace_file,
 )
 from _lib.conventions import load_conventions
-from _lib.platform import create_link, resolve_root
+from _lib.platform import caller_cwd, caller_path, create_link, resolve_root
 from _lib.workspace_writer import add_project_entry, create_workspace_template
 
 
@@ -224,7 +224,7 @@ def main(argv=None):
 
     try:
         name, raw_path = resolve_name_and_path(
-            positionals, name_flag=name_flag, path_flag=path_flag
+            positionals, name_flag=name_flag, path_flag=path_flag, base=caller_cwd()
         )
     except AmbiguousArgsError as exc:
         print(
@@ -238,7 +238,7 @@ def main(argv=None):
         return 1
 
     try:
-        repo_path = os.path.realpath(raw_path)
+        repo_path = os.path.realpath(caller_path(raw_path))
     except OSError:
         repo_path = ""
 

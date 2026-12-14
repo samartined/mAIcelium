@@ -4,7 +4,7 @@
 Usage: add_mesh_layer.py [--path <path>] [--name <name>] <path> <name> [--client CLIENT] [--repo URL]
 
 - <path> and <name> may be given in either order: whichever is an existing directory
-  (resolved relative to the current directory, bare folder name allowed) is the path,
+  (resolved relative to the caller's directory, bare folder name allowed) is the path,
   the other the name. If both are existing directories, the command errors and asks
   for --path/--name.
 - Validates that <path> exists and is a directory.
@@ -23,7 +23,7 @@ import os
 import sys
 
 from _lib.argresolve import AmbiguousArgsError, resolve_name_and_path
-from _lib.platform import resolve_root
+from _lib.platform import caller_cwd, caller_path, resolve_root
 from _lib.workspace_writer import add_layer_entry
 import sync_symlinks
 
@@ -77,7 +77,7 @@ def main(argv=None):
     positionals = [p for p in (args.pos1, args.pos2) if p is not None]
     try:
         name, raw_path = resolve_name_and_path(
-            positionals, name_flag=args.name, path_flag=args.path
+            positionals, name_flag=args.name, path_flag=args.path, base=caller_cwd()
         )
     except AmbiguousArgsError as exc:
         print(
@@ -94,7 +94,7 @@ def main(argv=None):
     repo = args.repo
 
     try:
-        layer_path = os.path.realpath(raw_path)
+        layer_path = os.path.realpath(caller_path(raw_path))
     except OSError:
         layer_path = raw_path
 
