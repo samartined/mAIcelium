@@ -2147,9 +2147,66 @@ def test_guard_bash_unknown_cd_leaves_the_rest_to_their_rules(tmp_path, template
 
 def test_guard_bash_unknown_cd_still_judges_absolute_targets(tmp_path):
     ws, out = _cd_ws(tmp_path)
-    result = _bash(f'cd "$D" && echo x > {out}/passwd', ws)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    for command in (f'cd "$D" && echo x > {out}/passwd', 'cd "$D" && echo x > ~/notes.txt'):
+        result = _bash(command, ws, env=env)
+        assert _is_block(result), command
+        assert "mai add" in _reason(result)
+
+
+def test_guard_bash_unknown_cd_leaves_unresolvable_targets_unjudged(tmp_path):
+    assert _decision(_bash('cd "$D" && cmd > "$LOG"', tmp_path)) is None
+
+
+@pytest.mark.parametrize(
+    "template,denial",
+    [
+        # `|| exit` leaves the shell if the cd failed: afterwards the shell is in X.
+        ("cd sub || exit 1; echo x > out.txt", None),
+        ("cd sub || exit; echo x > out.txt", None),
+        ("cd sub || return 2\necho x > out.txt", None),
+        ("cd {out} || exit 1; echo x > passwd", "mai add"),
+        # Any other || next to a cd leaves the directory unknown.
+        ("cd sub || echo failed; echo x > out.txt", "absolute path"),
+        ("cd sub || exit 1 2; echo x > out.txt", "absolute path"),
+    ],
+)
+def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
+    ws, out = _cd_ws(tmp_path)
+    (ws / "sub").mkdir()
+    command = template.format(out=out)
+    result = _bash(command, ws)
+    if denial is None:
+        assert _decision(result) is None, command
+    else:
+        assert _is_block(result), command
+        assert denial in _reason(result), command
+
+
+@requires_symlink
+def test_guard_bash_dotdot_after_cd_into_a_mount_is_physical(tmp_path):
+    """The kernel opens ../out.txt from the physical directory: beside the real
+    repo, outside every root, not <ws>/projects/out.txt."""
+    ws, repo, mcp, home, env = _mounted_ws(tmp_path)
+    result = _bash("cd projects/demo && echo x > ../out.txt", ws, env=env)
     assert _is_block(result)
     assert "mai add" in _reason(result)
+
+
+@requires_symlink
+def test_guard_bash_cd_operands_chain_logically(tmp_path):
+    """`cd` is logical by default (-L): projects/demo/.. is <ws>/projects, as the
+    shell resolves it; with -P it is the real repo's parent."""
+    ws, repo, mcp, home, env = _mounted_ws(tmp_path)
+    logical = _bash("cd projects/demo/.. && echo x > f.txt", ws, env=env)
+    write = _write(ws / "projects" / "f.txt", ws, env=env)
+    assert _decision(logical) == _decision(write)
+    assert "mai add" not in (_reason(logical) if _decision(logical) else "")
+    physical = _bash("cd -P projects/demo/.. && echo x > f.txt", ws, env=env)
+    assert _is_block(physical)
+    assert "mai add" in _reason(physical)
 
 
 @pytest.mark.parametrize(

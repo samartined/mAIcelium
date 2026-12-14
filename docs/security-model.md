@@ -232,12 +232,19 @@ the command, in order (#62). It applies to this layer and to the next one
 - `&&`, `;` and a line break all mean "then": a `cd` is assumed to succeed.
 - A `cd` counts only as a whole simple command; a `cd` inside a pipeline runs
   in a subshell. `( … )` and `$( … )` scope it.
-- After `cd "$D"`, `cd $(…)`, a glob, `cd -`, `pushd`, `popd`, or a `cd`
-  joined to its neighbour by `||` or followed by `&`, the directory is
-  unknown. An absolute `cd` makes it known again.
-- With an unknown directory, a relative redirection or `tee` target (or a
-  PowerShell cmdlet's write target) is denied with a hint to write it as an
-  absolute path. A relative `ln` or guard-file operand is not judged.
+- A `cd` operand is chained logically, as `cd` (`-L`) does; `cd -P` resolves
+  symlinks. A target with a `..` part is resolved the way the kernel walks
+  it, from the real directory: after `cd projects/<repo>`, `../x` lies beside
+  the real repo.
+- `cd X || exit [n]` and `cd X || return [n]` leave the shell in `X`.
+- After `cd "$D"`, `cd $(…)`, a glob, `cd -`, more than one operand, `pushd`,
+  `popd`, or a `cd` joined to its neighbour by any other `||` or followed by
+  `&`, the directory is unknown. An absolute `cd` makes it known again.
+- With an unknown directory, a plain relative redirection or `tee` target (or
+  a PowerShell cmdlet's write target) is denied with a hint to write it as an
+  absolute path. `~/x` and `$HOME/x` are absolute and judged as always; a
+  target with a variable, glob or substitution stays unjudged, as anywhere. A
+  relative `ln` or guard-file operand is not judged.
 
 Not tracked: a `cd` inside `{ …; }`, an `if`/`while` body or a function,
 `CDPATH`, a `cd` that fails (`false && cd /tmp; …`), `git -C`, `make -C`,

@@ -47,10 +47,13 @@ THREE LAYERS (see docs/security-model.md)
      .claude/settings*.json are denied.
   Layers 2 and 3 resolve a relative path against the directory an earlier
   ``cd`` in the same command left the shell in (#62), starting from the
-  payload cwd. When that directory cannot be known (``cd "$D"``, ``cd -``,
-  pushd/popd, a cd joined by || or followed by &), a relative redirection or
-  tee target is denied with a hint to write it as an absolute path, and a
-  relative ``ln`` or guard-file operand is not judged.
+  payload cwd. A cd operand is chained logically (``cd -P`` resolves
+  symlinks); a path with a ``..`` part is walked from the real directory, as
+  the kernel does. ``cd X || exit`` leaves the shell in X. When the directory
+  cannot be known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined by any other
+  || or followed by &), a plain relative redirection or tee target is denied
+  with a hint to write it as an absolute path, and a relative ``ln`` or
+  guard-file operand is not judged.
 
 COVERED (common literal destructive cases — best-effort, NOT guaranteed
 false-positive-free or complete)
@@ -636,15 +639,42 @@ def _expand(tok):
 
 def _resolve(tok, cwd):
     """Absolute path for a shell word, or None when it cannot be known
-    statically: see ``_expand``, or a relative word while *cwd* is None."""
+    statically: see ``_expand``, or a relative word while *cwd* is None.
+
+    The kernel resolves ``..`` from the physical directory, so a relative word
+    with a ``..`` part is joined to the real path of *cwd*: after
+    ``cd projects/<repo>``, ``../x`` lies beside the real repo.
+    """
     tok = _expand(tok)
     if tok is None:
         return None
     if not os.path.isabs(tok):
         if cwd is None:
             return None
+        if ".." in re.split(r"[/\\]", tok):
+            return _physical_join(cwd, tok)
         tok = os.path.join(cwd, tok)
     return os.path.abspath(tok)
+
+
+def _physical_join(cwd, tok):
+    """*cwd*/*tok* the way the kernel walks it: every ``..`` leaves the real
+    directory reached so far. ``realpath`` runs only on a path that is not
+    real yet, so a long run of parts stays linear."""
+    if os.path.isabs(tok):
+        drive, tok = os.path.splitdrive(tok)
+        cur, real = drive + os.sep, True
+    else:
+        cur, real = cwd, False
+    for part in re.split(r"[/\\]+", tok):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = os.path.dirname(cur if real else os.path.realpath(cur))
+            real = True
+        else:
+            cur, real = os.path.join(cur, part), False
+    return os.path.abspath(cur)
 
 
 def _needs_cwd(tok):
@@ -681,16 +711,23 @@ class _Context:
 # command (a cd inside a pipeline runs in a subshell), and ( ... ) scopes it,
 # which also covers $( ... ). The directory becomes unknown (None) after a cd
 # whose operand is not a literal, cd -, pushd, popd, and a cd joined to its
-# neighbour by || or followed by &. A relative cd from an unknown directory
-# stays unknown; an absolute one makes it known again.
+# neighbour by || or followed by & (``cd X || exit [n]`` and ``|| return [n]``
+# keep X: the shell does not go on when the cd fails). A relative cd from an
+# unknown directory stays unknown; an absolute one makes it known again.
 _CD_OPTIONS = frozenset({"-L", "-P", "-e", "-@"})
 _DIRECTORY_STACK_CMDS = frozenset({"pushd", "popd"})
 
 
 def _cd_destination(args, cwd):
-    """Where ``cd <args>`` from *cwd* leads, or None when it cannot be known."""
-    operands = list(args)
+    """Where ``cd <args>`` from *cwd* leads, or None when it cannot be known.
+
+    The operand is chained logically, as ``cd`` (``-L``) does: ``a/..`` is the
+    directory that holds ``a``, even when ``a`` is a symlink. ``-P`` resolves
+    symlinks, like the shell.
+    """
+    operands, physical = list(args), False
     while operands and operands[0] in _CD_OPTIONS:
+        physical = operands[0] == "-P" or (physical and operands[0] != "-L")
         operands.pop(0)
     if operands and operands[0] == "--":
         operands.pop(0)
@@ -698,15 +735,31 @@ def _cd_destination(args, cwd):
         return os.path.expanduser("~")
     if len(operands) > 1:
         return None
-    tok = operands[0]
-    if tok.startswith("~") and tok != "~" and not tok.startswith("~/"):
-        return None  # ~user
-    return _resolve(tok, cwd)
+    tok = _expand(operands[0])
+    if tok is None or (tok.startswith("~") and tok != "~"):
+        return None  # a variable, glob, substitution or ~user
+    if not os.path.isabs(tok) and cwd is None:
+        return None
+    if physical:
+        return os.path.realpath(_physical_join(cwd, tok))
+    return os.path.abspath(os.path.join(cwd, tok) if cwd is not None else tok)
+
+
+def _leaves_on_failure(items, n):
+    """True if the pipeline at *n* is followed by ``|| exit [n]`` or
+    ``|| return [n]``: when it fails, the shell does not go on."""
+    if n + 2 >= len(items) or items[n + 1] != ("sep", "||") or items[n + 2][0] != "pipeline":
+        return False
+    stages = items[n + 2][1]
+    if len(stages) != 1:
+        return False
+    st = _Stage(stages[0])
+    return st.cmd in ("exit", "return") and len(st.args) <= 1
 
 
 def _after_simple_command(st, cwd, before, after):
     """The directory after the simple command *st*, run from *cwd*, between
-    the separators *before* and *after*."""
+    the separators *before* and *after* (None for ``|| exit``)."""
     if st.cmd in _DIRECTORY_STACK_CMDS:
         return None
     if st.cmd != "cd":
@@ -733,6 +786,8 @@ def _located_pipelines(code, ctx):
         yield stages, cwd
         if len(stages) == 1:
             after = items[n + 1][1] if n + 1 < len(items) else None
+            if _leaves_on_failure(items, n):
+                after = None
             cwd = _after_simple_command(stages[0], cwd, before, after)
         before = None
 
@@ -755,8 +810,9 @@ def _write_targets(located):
 def _unknown_cwd_denial(policy, tok):
     return policy.deny(
         f"Blocked: shell output to '{tok}' after a `cd` whose directory cannot be "
-        f"known here (a variable or substitution, `cd -`, pushd/popd, or a cd "
-        f"joined by || or &). Write the target as an absolute path.",
+        f"known here (a variable, glob or substitution, `cd -`, more than one "
+        f"operand, pushd/popd, or a cd joined by || or &). Write the target as "
+        f"an absolute path.",
         policy.PERIMETER,
     )
 
