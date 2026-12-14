@@ -90,6 +90,11 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
     cluster such as -uf), any --force* option or a "+" refspec, whose
     destination (the dst of src:dst, refs/heads/ dropped) is main or master.
     Global git options before the subcommand (``git -C <dir> push``) count.
+    A push's arguments end at the next ``git`` word of the segment.
+  * Deleting main/master on the remote, per segment and on real words:
+    --delete or -d (also in a cluster such as -qd) with main or master as a
+    destination, or a refspec with an empty source (:main, +:main,
+    :refs/heads/main). refs/tags/main is a tag, not the branch.
   * Low-level disk ops (mkfs, dd)
   * chmod 777
 
@@ -114,6 +119,9 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
   * git push -f ; git push -f origin ; git push --mirror origin
                                (no refspec names the destination: it depends
                                 on the current branch, or covers every branch)
+  * git push --prune origin 'refs/heads/*:refs/heads/*'
+                               (deletes remote branches that no refspec names;
+                                --mirror and --all likewise name none)
 """
 import json
 import os
@@ -831,15 +839,20 @@ _GIT_OPTIONS_WITH_VALUE = frozenset(
 
 
 def _git_push_args(words):
-    """Yield the arguments of every ``git [global options] push`` in *words*."""
-    for i, word in enumerate(words):
-        if os.path.basename(word) != "git":
-            continue
+    """Yield the arguments of every ``git [global options] push`` in *words*.
+
+    A push's arguments end at the next ``git`` word: ``$(git rev-parse -f x)``
+    is another command, and stopping there keeps the work linear in the number
+    of pushes in a segment.
+    """
+    starts = [i for i, word in enumerate(words) if os.path.basename(word) == "git"]
+    for n, i in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(words)
         j = i + 1
-        while j < len(words) and words[j].startswith("-"):
+        while j < end and words[j].startswith("-"):
             j += 2 if words[j] in _GIT_OPTIONS_WITH_VALUE else 1
-        if j < len(words) and words[j] == "push":
-            yield words[j + 1:]
+        if j < end and words[j] == "push":
+            yield words[j + 1:end]
 
 
 def _is_force_option(arg):
@@ -848,28 +861,58 @@ def _is_force_option(arg):
     return arg.startswith("-") and "f" in arg[1:]
 
 
+def _is_delete_option(arg):
+    if arg.startswith("--"):
+        return arg == "--delete"
+    return arg.startswith("-") and "d" in arg[1:]
+
+
+def _destination(spec):
+    """The branch a refspec writes: the dst of src:dst without refs/heads/."""
+    return spec.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
+
+
 def _forces_protected_branch(push_args):
     force = any(_is_force_option(a) for a in push_args)
     refspecs = [a for a in push_args if not a.startswith("-")]
     for spec in refspecs:
-        dst = spec.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
-        if dst in _PROTECTED_BRANCHES and (force or spec.startswith("+")):
+        if _destination(spec) in _PROTECTED_BRANCHES and (force or spec.startswith("+")):
             return True
     return False
 
 
-def _is_force_push_to_protected_branch(cmd):
-    """True if a segment of *cmd* force-pushes to main or master.
+def _deletes_protected_branch(push_args):
+    """True if the push deletes main or master: --delete/-d naming it, or a
+    refspec with an empty source (:main, +:main, :refs/heads/main)."""
+    delete = any(_is_delete_option(a) for a in push_args)
+    for spec in (a for a in push_args if not a.startswith("-")):
+        if _destination(spec) not in _PROTECTED_BRANCHES:
+            continue
+        if delete or spec.lstrip("+").startswith(":"):
+            return True
+    return False
+
+
+def _pushes(cmd):
+    """Yield the arguments of every push in *cmd*, segment by segment.
 
     ``git`` may stand anywhere in its segment, not only at command position:
     ``(git push ...)``, ``then git push ...`` and ``timeout 60 git push ...``
-    are force pushes too, so parentheses and backticks are dropped first.
+    are pushes too, so parentheses and backticks are dropped first.
     """
     for segment in _segments(cmd):
         words = re.sub(r"[()`]", " ", segment).split()
-        if any(_forces_protected_branch(args) for args in _git_push_args(words)):
-            return True
-    return False
+        yield from _git_push_args(words)
+
+
+def _is_force_push_to_protected_branch(cmd):
+    """True if a segment of *cmd* force-pushes to main or master."""
+    return any(_forces_protected_branch(args) for args in _pushes(cmd))
+
+
+def _is_deletion_of_protected_branch(cmd):
+    """True if a segment of *cmd* deletes main or master on the remote."""
+    return any(_deletes_protected_branch(args) for args in _pushes(cmd))
 
 
 _HOOK = "guard_bash"
@@ -971,6 +1014,13 @@ def _evaluate(cmd, payload=None, ws_root=None, policy=None, dialect=None):
         _block(
             "Blocked: force push to main/master. "
             "This rewrites shared history."
+        )
+
+    # Deleting main/master on the remote
+    if _is_deletion_of_protected_branch(bare):
+        _block(
+            "Blocked: deleting main/master on the remote. "
+            "This destroys shared history for everyone who uses the repository."
         )
 
     # Dangerous disk ops

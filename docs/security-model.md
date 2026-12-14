@@ -175,6 +175,7 @@ The pattern rules are:
   `<&`, `&>`, `&>>`);
 - destructive SQL;
 - force push to `main`/`master`, evaluated per segment on real words;
+- deletion of `main`/`master` on the remote, evaluated the same way;
 - `mkfs`/`dd`;
 - `chmod 777`.
 
@@ -183,7 +184,15 @@ A push counts as forced with `-f` (also inside a cluster such as `-uf`), any
 blocked when a forced refspec's destination (the `dst` of `src:dst`, with
 `refs/heads/` dropped) is `main` or `master`. Global options before `push`
 (`git -C <dir> push`) are skipped. `git push -f` with no refspec is not judged:
-its destination depends on the current branch.
+its destination depends on the current branch. A push's arguments end at the
+next `git` word of the segment, so `$(git rev-parse -f x)` is not part of it.
+
+A push deletes `main` or `master` on the remote when it carries `--delete` or
+`-d` (also inside a cluster such as `-qd`) and names one of them as a
+destination, or when a refspec has an empty source (`:main`, `+:main`,
+`:refs/heads/main`). That is blocked with its own message. `refs/tags/main` is
+a tag and is not blocked. `--prune` deletes branches no refspec names, and is
+not judged.
 
 `chmod 777`, force push and `mkfs`/`dd` match on the command with quoted phrases
 blanked. A quoted single word stays a word, so `git push --force origin "main"`
@@ -373,10 +382,10 @@ Accepted or mitigated, but not closed:
 - **Segment splitting is quote-blind.** A separator inside a quoted argument
   (`echo "a & rm -rf /"`) splits the command too, which can only block more.
 - **Git pushes have gaps** (open issues):
-  - deleting `main` or `master` on the remote (`git push origin --delete main`,
-    `git push origin :main`) is not blocked (#56);
   - a forced push with no refspec, `--mirror` or `--all` is not judged (#57);
-    `git push -f` is covered in the force-push paragraph above.
+    `git push -f` is covered in the force-push paragraph above;
+  - `git push --prune` can delete `main` or `master` on the remote without
+    naming them, and is not judged.
 - **The `mkfs`/`dd` rule can fire on the wrong command.** It matches over the
   whole command, not per segment, so `dd if=a.img of=b.img && ls /dev/` is
   blocked although the second segment is harmless (#58).

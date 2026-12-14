@@ -1843,6 +1843,79 @@ def test_guard_bash_allows_push_to_main_without_force(command):
 
 
 # ---------------------------------------------------------------------------
+# guard_bash.py — deleting main/master on the remote (#56)
+# ---------------------------------------------------------------------------
+
+
+def _is_branch_deletion_block(result):
+    return _is_block(result) and "deleting main/master on the remote" in _reason(result)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin --delete main",
+        "git push -d origin master",
+        "git push --delete origin refs/heads/master",
+        "git push origin :main",
+        "git push origin :refs/heads/main",
+        # -d inside a cluster of short flags.
+        "git push -qd origin main",
+        # Global git options before the subcommand.
+        "git -C /some/repo push origin --delete main",
+        # A quoted single word is still a word.
+        'git push origin --delete "main"',
+        "cd repo && git push origin :master",
+    ],
+)
+def test_guard_bash_blocks_deleting_main_on_the_remote(command):
+    assert _is_branch_deletion_block(_guard_bash(command)), command
+
+
+def test_guard_bash_keeps_blocking_a_forced_empty_refspec_to_main():
+    assert _is_block(_guard_bash("git push origin +:main"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin --delete v1.0",
+        "git push origin --delete feat/x",
+        "git push -d origin feature/main-menu",
+        "git push origin :feat/x",
+        # A tag called main is not the branch.
+        "git push origin :refs/tags/main",
+        "git push origin --delete refs/tags/main",
+        # The command is only quoted data.
+        'git commit -m "git push origin --delete main"',
+        "git branch -d main",
+    ],
+)
+def test_guard_bash_allows_other_remote_deletions(command):
+    result = _guard_bash(command)
+    assert _decision(result) is None, result.stdout + result.stderr
+
+
+def test_guard_bash_push_arguments_end_at_the_next_git():
+    """The -f of a second git command is not a force flag of the push."""
+    result = _guard_bash("git push origin main $(git rev-parse -f HEAD)")
+    assert _decision(result) is None, result.stdout + result.stderr
+
+
+def test_guard_bash_many_pushes_in_one_segment_stay_linear():
+    """Every push used to read every word to the end of its segment, so the
+    work grew with the square of the number of pushes (about 8 s here)."""
+    import time
+
+    command = " ".join(["git push origin :x"] * 5000)
+    start = time.perf_counter()
+    result = _guard_bash(command)
+    elapsed = time.perf_counter() - start
+    assert _decision(result) is None
+    assert elapsed < 3.0, f"push parsing too slow ({elapsed:.2f}s)"
+
+
+# ---------------------------------------------------------------------------
 # guard_bash.py — redirection and tee targets go through _policy.decide
 # ---------------------------------------------------------------------------
 
