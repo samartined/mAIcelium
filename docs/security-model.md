@@ -170,6 +170,9 @@ quotes is ignored, so `echo "<<X"` cannot hide the next line.
 
 The pattern rules are:
 - `rm -rf` on dangerous targets, evaluated per segment and at command position;
+  segments are split on `&&`, `||`, `|&`, `;`, `|`, newlines and a lone `&`
+  (the background operator), but not on the `&` of a redirection (`2>&1`, `>&`,
+  `<&`, `&>`, `&>>`);
 - destructive SQL;
 - force push to `main`/`master`, evaluated per segment on real words;
 - `mkfs`/`dd`;
@@ -365,10 +368,10 @@ Accepted or mitigated, but not closed:
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
 - **Segment splitting and wrapped commands have gaps** (all open issues):
-  - a lone `&` does not split segments, so `rm -rf dist & rm -rf /etc` is not
-    blocked (#55);
   - a string passed to `bash -c` or `sh -c` is not analysed, so `bash -c 'rm -rf /etc'`
     is not blocked (#59).
+- **Segment splitting is quote-blind.** A separator inside a quoted argument
+  (`echo "a & rm -rf /"`) splits the command too, which can only block more.
 - **Git pushes have gaps** (open issues):
   - deleting `main` or `master` on the remote (`git push origin --delete main`,
     `git push origin :main`) is not blocked (#56);

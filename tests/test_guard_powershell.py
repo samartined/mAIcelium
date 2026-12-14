@@ -59,6 +59,19 @@ def test_guard_bash_reads_a_powershell_payload(tmp_path, command, decision):
 
 
 @pytest.mark.parametrize(
+    "command,decision",
+    [
+        # & is PowerShell's call operator: splitting on it changes nothing here.
+        ("& 'tool.exe' arg", None),
+        ("& 'C:\\tools\\gen.exe' --out x > out.txt", None),
+        ("& git push -f origin main", "deny"),
+    ],
+)
+def test_the_call_operator_keeps_its_verdict(tmp_path, command, decision):
+    assert _powershell(command, tmp_path) == decision
+
+
+@pytest.mark.parametrize(
     "command",
     [
         # A backslash is a path separator, not an escape: sub\.env is sub/.env.

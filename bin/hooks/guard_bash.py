@@ -62,8 +62,10 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
   * rm -rf on bare cwd/parent/wildcard operands: . .. ./ ../ * ./*
   * rm -rf on ~ / ~/... / $HOME / ${HOME}
   * Per-segment evaluation of compound commands: a dangerous rm -rf in ANY
-    segment (split on && || ; | and newlines) blocks the whole command even
-    when other segments are safe (e.g. ``rm -rf dist && rm -rf /`` is blocked);
+    segment (split on && || |& ; | newlines and a lone & that sends a command
+    to the background, but not the & of 2>&1, >&, <& or &>) blocks the whole
+    command even when other segments are safe (``rm -rf dist && rm -rf /`` and
+    ``rm -rf dist & rm -rf /etc`` are blocked);
     the safe-operand allowlist only ever waives the block within its own
     segment.
   * Command-position anchoring: ``rm -rf`` is treated as dangerous only when
@@ -262,13 +264,15 @@ _RM_SAFE_OPERANDS = re.compile(
 )
 
 # Command separators used to split a compound command into independently
-# evaluated segments: && || ; | and newlines.  Splitting on these prevents a
-# safe ``rm -rf <allowlisted>`` in one segment from waiving the block on a
-# dangerous ``rm -rf /`` in another (Finding 2).  This is a deliberately
-# shallow split (it does not understand quotes/subshells) which is consistent
-# with the best-effort nature of the hook: at worst it over-splits,
-# which can only make the guard MORE conservative, never less.
-_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\||\n")
+# evaluated segments: && || |& ; | newlines and a lone & (the background
+# operator, #55).  Splitting on these prevents a safe ``rm -rf <allowlisted>``
+# in one segment from waiving the block on a dangerous ``rm -rf /`` in another
+# (Finding 2).  A ``&`` that belongs to a redirection (``2>&1``, ``>&``, ``<&``,
+# ``&>``, ``&>>``) is not a separator.  This is a deliberately shallow split (it
+# does not understand quotes/subshells) which is consistent with the
+# best-effort nature of the hook: at worst it over-splits, which can only make
+# the guard MORE conservative, never less.
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||\|&|;|\||\n|(?<![<>&])&(?![&>])")
 
 # Leading command WRAPPERS that delegate to a real command (Finding 2).  A
 # segment beginning with a run of these still counts as an ``rm`` invocation if

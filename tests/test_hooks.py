@@ -697,6 +697,40 @@ def test_guard_bash_allows_compound_safe_segments(command):
     assert not _is_block(result), f"Unexpected block for: {command}"
 
 
+# --- #55: a lone & (background) and |& separate commands too ---
+
+
+@pytest.mark.parametrize("command", [
+    # The safe rm in the first command no longer waives the second one.
+    "rm -rf dist & rm -rf /etc",
+    # rm is at command position after the background operator.
+    "echo hi & rm -rf /",
+    # |& pipes stdout and stderr: what follows it is a command.
+    "echo hi |& rm -rf /",
+])
+def test_guard_bash_lone_ampersand_separates_commands(command):
+    result = _run_hook(GUARD_BASH, {"tool_input": {"command": command}})
+    assert _is_block(result), f"Expected block for: {command}"
+
+
+def test_guard_bash_lone_ampersand_keeps_force_flag_in_its_own_command():
+    """`-f` and `main` come from two commands joined by `&`: not a force push."""
+    result = _guard_bash("git push origin dev & git checkout -f main")
+    assert _decision(result) is None, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "ls 2>&1",
+    "make &> build.log",
+    "cmd >& out.txt",
+    "make &>> build.log",
+    "cat <&3",
+    "rm -rf dist &",
+])
+def test_guard_bash_ampersand_in_redirections_is_not_a_separator(tmp_path, command):
+    assert _decision(_bash(command, tmp_path)) is None, command
+
+
 # --- Finding 4: ${HOME} brace form must be BLOCKED like $HOME ---
 
 
