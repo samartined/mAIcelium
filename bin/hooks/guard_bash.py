@@ -560,9 +560,31 @@ def _payload_cwd(payload):
     return os.getcwd()
 
 
-def _write_targets(code, cwd):
-    """Yield (token, path, agent_content) for every redirection and tee target."""
+class _Context:
+    """Where the structural rules stand while they read a command.
+
+    ``cwd`` is the directory relative paths resolve against, or None when it
+    cannot be known. ``depth`` counts the ``sh -c`` strings the command is
+    nested in (0 for the command the tool received).
+    """
+
+    __slots__ = ("cwd", "depth")
+
+    def __init__(self, cwd, depth=0):
+        self.cwd = cwd
+        self.depth = depth
+
+
+def _located_pipelines(code, ctx):
+    """Yield (stages, cwd) for every pipeline of *code*, with the directory
+    its relative paths resolve against."""
     for stages in _stages(code):
+        yield stages, ctx.cwd
+
+
+def _write_targets(located):
+    """Yield (token, path, agent_content) for every redirection and tee target."""
+    for stages, cwd in located:
         previous_agent = False
         for st in stages:
             for tok in st.targets:
@@ -655,10 +677,10 @@ def _is_mount_folder_target(path, ws_root, policy):
     return any(policy.is_under(i, b) for i in idents for b in bases)
 
 
-def _command_decisions(code, cwd, ws_root, policy):
+def _command_decisions(located, ws_root, policy):
     """ln into the mount folders, and write verbs on the guard files."""
     out = []
-    for stages in _stages(code):
+    for stages, cwd in located:
         for st in stages:
             if st.cmd == "ln":
                 dest = _ln_destination(st, cwd)
@@ -682,11 +704,16 @@ def _command_decisions(code, cwd, ws_root, policy):
     return out
 
 
-def structural_decisions(code, payload, ws_root, policy, dialect=None):
-    """Decisions for where *code* (heredoc bodies already removed) writes."""
-    cwd = _payload_cwd(payload)
-    out = _command_decisions(code, cwd, ws_root, policy)
-    for tok, path, agent in _write_targets(code, cwd):
+def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None):
+    """Decisions for where *code* (heredoc bodies already removed) writes.
+
+    *ctx* is the evaluation context; by default the payload ``cwd`` at depth 0.
+    """
+    if ctx is None:
+        ctx = _Context(_payload_cwd(payload))
+    located = list(_located_pipelines(code, ctx))
+    out = _command_decisions(located, ws_root, policy)
+    for tok, path, agent in _write_targets(located):
         if path is None:
             continue
         if policy.is_guard_target(path, ws_root):
@@ -694,7 +721,7 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None):
         else:
             out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
     if dialect is not None:
-        out.extend(_dialect_decisions(code, cwd, payload, ws_root, policy, dialect))
+        out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect))
     return out
 
 
@@ -714,9 +741,9 @@ _LINK_MOUNT_MESSAGE = (
 )
 
 
-def _dialect_readings(code, dialect):
-    """Yield (reading, previous stage's agent flag) for every stage of *code*."""
-    for stages in _stages(code):
+def _dialect_readings(pipelines, dialect):
+    """Yield (reading, previous stage's agent flag) for every stage."""
+    for stages in pipelines:
         previous_agent = False
         for st in stages:
             yield dialect.stage_reading([st.cmd] + st.args), previous_agent
@@ -741,10 +768,11 @@ def _dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, p
     return out
 
 
-def _dialect_decisions(code, cwd, payload, ws_root, policy, dialect):
+def _dialect_decisions(located, payload, ws_root, policy, dialect):
     out = []
-    for reading, previous_agent in _dialect_readings(code, dialect):
-        out.extend(_dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy))
+    for stages, cwd in located:
+        for reading, previous_agent in _dialect_readings([stages], dialect):
+            out.extend(_dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy))
     return out
 
 
@@ -764,7 +792,7 @@ def _dangerous_removals(code, dialect):
     """Operands of a recursive Remove-Item (or alias) that hit a dangerous target."""
     return [
         tok
-        for reading, _ in _dialect_readings(code, dialect)
+        for reading, _ in _dialect_readings(_stages(code), dialect)
         for tok in reading.removals
         if _DANGEROUS_REMOVAL.fullmatch(tok.lower())
     ]
@@ -962,12 +990,14 @@ def _block(reason):
     sys.exit(0)
 
 
-def _evaluate(cmd, payload=None, ws_root=None, policy=None, dialect=None):
+def _evaluate(cmd, payload=None, ws_root=None, policy=None, dialect=None, ctx=None):
     """Run every block check against *cmd*.
 
-    Calls ``_block`` (which exits 0 with a deny decision) on the first match,
-    otherwise returns normally.  Isolated from stdin handling so the caller can
-    wrap it in a fail-closed guard (see ``main``).
+    Calls ``_block`` (which exits 0 with a deny decision) on the first pattern
+    match, otherwise returns the strictest structural decision (None without
+    a policy).  Isolated from stdin handling so the caller can wrap it in a
+    fail-closed guard (see ``main``). *ctx* is the evaluation context passed to
+    the structural rules (default: the payload ``cwd`` at depth 0).
     """
     # Heredoc bodies are data: drop them before any pattern runs.
     cmd, _ = split_heredocs(cmd)
@@ -1049,7 +1079,7 @@ def _evaluate(cmd, payload=None, ws_root=None, policy=None, dialect=None):
     if policy is None:
         return None
     return policy.strictest(
-        structural_decisions(code, payload or {}, ws_root, policy, dialect)
+        structural_decisions(code, payload or {}, ws_root, policy, dialect, ctx)
     )
 
 
