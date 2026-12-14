@@ -2185,6 +2185,64 @@ def test_guard_bash_cd_or_exit_keeps_the_directory(tmp_path, template, denial):
         assert denial in _reason(result), command
 
 
+@pytest.mark.parametrize(
+    "template,blocked",
+    [
+        # A cd joined by ; or a line break may fail and leave the shell where it
+        # was: what follows is judged from both directories.
+        ("cd {missing}; echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing}\nrm bin/hooks/guard_write.py", True),
+        ("cd {missing}; cd sub; echo x > bin/hooks/guard_bash.py", True),
+        # After &&, what follows runs only if the cd succeeded.
+        ("cd {missing} && echo x > bin/hooks/guard_bash.py", False),
+        ("cd {missing} || exit 1; echo x > bin/hooks/guard_bash.py", False),
+        # Both directories inside the roots: allowed.
+        ("cd sub; echo x > out.txt", False),
+        # Inside one && chain the cd succeeded; after `;` b runs either way.
+        ("cd {missing} && true; echo x > bin/hooks/guard_bash.py", True),
+        ("cd {missing} && echo ok > a.txt; true", False),
+        # A cd that makes the directory unknown keeps the directories before it
+        # for the guard-file verbs (the rm runs where the shell was).
+        ("cd {missing} || rm bin/hooks/guard_bash.py", True),
+        ("cd {missing} & rm bin/hooks/guard_bash.py", True),
+        ('cd "$D" || cp a .claude/settings.json', True),
+        ("cd - ; rm bin/hooks/guard_write.py", True),
+        ("pushd x; rm bin/hooks/guard_write.py", True),
+    ],
+)
+def test_guard_bash_cd_that_may_fail_is_judged_from_both_directories(tmp_path, template, blocked):
+    ws, tmp_root = tmp_path / "ws", tmp_path / "tmproot"
+    (ws / "bin" / "hooks").mkdir(parents=True)
+    (ws / "sub").mkdir()
+    tmp_root.mkdir()
+    env = {"MAICELIUM_TMP_ROOTS": str(tmp_root)}
+    command = template.format(missing=_p(tmp_root / "missing"))
+    result = _bash(command, ws, env=env)
+    assert _is_block(result) is blocked, command
+    if blocked:
+        assert "guard file" in _reason(result), command
+
+
+def test_guard_bash_cd_outside_then_semicolon_is_denied(tmp_path):
+    ws, out = _cd_ws(tmp_path)
+    result = _bash(f"cd {out}; echo x > passwd", ws)
+    assert _is_block(result)
+    assert "mai add" in _reason(result)
+
+
+def test_guard_bash_more_than_eight_candidate_directories_is_unknown(tmp_path):
+    """Every `cd d; ` doubles nothing but adds one candidate: past 8 the
+    directory is unknown, and a plain relative target is denied."""
+    for n in range(1, 10):
+        (tmp_path / f"d{n}").mkdir()
+    eight = "".join(f"cd {_p(tmp_path / f'd{n}')}; " for n in range(1, 8))
+    assert _decision(_bash(eight + "echo x > out.txt", tmp_path)) is None
+    nine = "".join(f"cd {_p(tmp_path / f'd{n}')}; " for n in range(1, 10))
+    result = _bash(nine + "echo x > out.txt", tmp_path)
+    assert _is_block(result)
+    assert "absolute path" in _reason(result)
+
+
 @requires_symlink
 def test_guard_bash_dotdot_after_cd_into_a_mount_is_physical(tmp_path):
     """The kernel opens ../out.txt from the physical directory: beside the real

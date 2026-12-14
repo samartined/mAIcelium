@@ -230,7 +230,11 @@ Every redirection target (`>`, `>>`, `>|`, `&>`, `&>>`, `>& file`) and every
 **The tracked directory** starts at the payload `cwd` and follows the `cd`s of
 the command, in order (#62). It applies to this layer and to the next one
 (`ln`, guard files, and the PowerShell cmdlets).
-- `&&`, `;` and a line break all mean "then": a `cd` is assumed to succeed.
+- Inside one `&&` chain a `cd` succeeded (or nothing after it runs): one
+  directory. When the chain ends at `;`, a line break, `&` or `||`, any `cd` of
+  it may have failed, so what follows is judged from every directory the chain
+  went through, and the strictest decision wins (`cd X && a; b` judges `b`
+  from both). Past 8 candidate directories the directory is unknown.
 - A `cd` counts only as a whole simple command; a `cd` inside a pipeline runs
   in a subshell. `( … )` and `$( … )` scope it.
 - A `cd` operand is chained logically, as `cd` (`-L`) does; `cd -P` resolves
@@ -244,12 +248,15 @@ the command, in order (#62). It applies to this layer and to the next one
 - With an unknown directory, a plain relative redirection or `tee` target (or
   a PowerShell cmdlet's write target) is denied with a hint to write it as an
   absolute path. `~/x` and `$HOME/x` are absolute and judged as always; a
-  target with a variable, glob or substitution stays unjudged, as anywhere. A
-  relative `ln` or guard-file operand is not judged.
+  target with a variable, glob or substitution stays unjudged, as anywhere.
+  Unknown never erases: the directories known before that `cd` stay
+  candidates, and a relative `ln` or guard-file operand is judged from each
+  of them (`cd /etc || rm bin/hooks/guard_bash.py` is denied: the `rm` runs
+  where the shell was).
 
 Not tracked: a `cd` inside `{ …; }`, an `if`/`while` body or a function,
-`CDPATH`, a `cd` that fails (`false && cd /tmp; …`), `git -C`, `make -C`,
-`env -C`, and PowerShell's `Set-Location` under names other than `cd`.
+`CDPATH`, `git -C`, `make -C`, `env -C`, and PowerShell's `Set-Location` under
+names other than `cd`.
 
 Who produced the bytes decides how a protected name is treated:
 

@@ -49,11 +49,14 @@ THREE LAYERS (see docs/security-model.md)
   ``cd`` in the same command left the shell in (#62), starting from the
   payload cwd. A cd operand is chained logically (``cd -P`` resolves
   symlinks); a path with a ``..`` part is walked from the real directory, as
-  the kernel does. ``cd X || exit`` leaves the shell in X. When the directory
-  cannot be known (``cd "$D"``, ``cd -``, pushd/popd, a cd joined by any other
-  || or followed by &), a plain relative redirection or tee target is denied
-  with a hint to write it as an absolute path, and a relative ``ln`` or
-  guard-file operand is not judged.
+  the kernel does. Inside one && chain a cd succeeded; across ; a line
+  break, & or || it may have failed, so what follows is judged from every
+  directory the chain went through (strictest wins, at most 8).
+  ``cd X || exit`` leaves the shell in X. When the directory cannot be known
+  (``cd "$D"``, ``cd -``, pushd/popd, a cd joined by any other || or followed
+  by &), a plain relative redirection or tee target is denied with a hint to
+  write it as an absolute path; the directories known before stay candidates
+  for ``ln`` and the guard-file verbs.
 
 COVERED (common literal destructive cases — best-effort, NOT guaranteed
 false-positive-free or complete)
@@ -142,12 +145,11 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
                                (no refspec names the destination: it depends
                                 on the current branch, or covers every branch)
   * if x; then cd /etc; fi; echo x > passwd ; { cd /etc; } ; f() { cd /etc; }
-    false && cd /tmp; echo x > a ; git -C /etc ... ; make -C /etc ;
-    env -C /etc ... ; CDPATH=/etc cd x ; Set-Location /etc (PowerShell)
+    git -C /etc ... ; make -C /etc ; env -C /etc ... ; CDPATH=/etc cd x ;
+    Set-Location /etc (PowerShell)
                                (a cd inside a compound command or function
-                                body is not tracked; a cd is assumed to
-                                succeed; other ways to change directory are
-                                not read)
+                                body is not tracked; other ways to change
+                                directory are not read)
   * bash -c "$CMD" ; bash -c '${CMD}' ; bash -c "$(cat f)" ; bash -c "`cat f`"
                                (a -c string that is nothing but an expansion:
                                 the command it runs is not in the text)
@@ -159,6 +161,7 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
                                (deletes remote branches that no refspec names;
                                 --mirror and --all likewise name none)
 """
+import collections
 import json
 import os
 import re
@@ -690,41 +693,71 @@ def _payload_cwd(payload):
     return os.getcwd()
 
 
+class _Dirs(collections.namedtuple("_Dirs", "cands unknown")):
+    """The directories the shell may be in at one point of a command.
+
+    ``cands`` are the candidates, in the order they appeared; a relative path
+    is judged from each of them and the strictest decision wins. ``unknown``
+    is True when a cd made the real directory impossible to know: then a plain
+    relative redirection or tee target is denied, while the ln rule and the
+    guard-file verbs still judge every candidate (unknown never erases).
+    """
+
+    __slots__ = ()
+
+    def union(self, other):
+        return _capped(self.cands + other.cands, self.unknown or other.unknown)
+
+
+_MAX_CANDIDATE_DIRS = 8
+
+
+def _capped(cands, unknown):
+    """_Dirs of *cands* without duplicates; past the cap, the first ones are
+    kept and the directory is unknown."""
+    unique = tuple(dict.fromkeys(cands))
+    if len(unique) > _MAX_CANDIDATE_DIRS:
+        return _Dirs(unique[:_MAX_CANDIDATE_DIRS], True)
+    return _Dirs(unique, unknown)
+
+
 class _Context:
     """Where the structural rules stand while they read a command.
 
-    ``cwd`` is the directory relative paths resolve against, or None when it
-    cannot be known. ``depth`` counts the ``sh -c`` strings the command is
-    nested in (0 for the command the tool received).
+    ``dirs`` are the directories relative paths resolve against (a _Dirs).
+    ``depth`` counts the ``sh -c`` strings the command is nested in (0 for the
+    command the tool received).
     """
 
-    __slots__ = ("cwd", "depth")
+    __slots__ = ("dirs", "depth")
 
-    def __init__(self, cwd, depth=0):
-        self.cwd = cwd
+    def __init__(self, dirs, depth=0):
+        self.dirs = dirs
         self.depth = depth
 
 
 # Where an earlier cd leaves the shell (#62). The pipelines are walked in order
-# and the directory is carried along: && ; and a line break all mean "then",
-# assuming the previous command succeeded. A cd counts only as a whole simple
+# and the directories are carried along. A cd counts only as a whole simple
 # command (a cd inside a pipeline runs in a subshell), and ( ... ) scopes it,
-# which also covers $( ... ). The directory becomes unknown (None) after a cd
-# whose operand is not a literal, cd -, pushd, popd, and a cd joined to its
-# neighbour by || or followed by & (``cd X || exit [n]`` and ``|| return [n]``
-# keep X: the shell does not go on when the cd fails). A relative cd from an
-# unknown directory stays unknown; an absolute one makes it known again.
+# which also covers $( ... ).
+#   * Inside one && chain a cd succeeded, or nothing after it ran: one
+#     directory. When the chain ends at ; a line break, & or ||, any cd of it
+#     may have failed, so what follows is judged from every directory the
+#     chain went through (option A). ``cd X || exit [n]`` and
+#     ``|| return [n]`` keep X: the shell does not go on when the cd fails.
+#   * The directory becomes unknown after a cd whose operand is not a literal,
+#     cd -, more than one operand, pushd, popd, and a cd joined to its
+#     neighbour by any other || or followed by &. Unknown never erases: the
+#     candidates known before it stay candidates.
+#   * A relative cd moves every candidate; an absolute one, inside a chain,
+#     makes the directory known again.
 _CD_OPTIONS = frozenset({"-L", "-P", "-e", "-@"})
 _DIRECTORY_STACK_CMDS = frozenset({"pushd", "popd"})
 
 
-def _cd_destination(args, cwd):
-    """Where ``cd <args>`` from *cwd* leads, or None when it cannot be known.
-
-    The operand is chained logically, as ``cd`` (``-L``) does: ``a/..`` is the
-    directory that holds ``a``, even when ``a`` is a symlink. ``-P`` resolves
-    symlinks, like the shell.
-    """
+def _cd_operand(args):
+    """(word, physical) for ``cd <args>``: the expanded operand (home when
+    there is none), or None when it cannot be known."""
     operands, physical = list(args), False
     while operands and operands[0] in _CD_OPTIONS:
         physical = operands[0] == "-P" or (physical and operands[0] != "-L")
@@ -732,79 +765,119 @@ def _cd_destination(args, cwd):
     if operands and operands[0] == "--":
         operands.pop(0)
     if not operands:
-        return os.path.expanduser("~")
+        return os.path.expanduser("~"), physical
     if len(operands) > 1:
-        return None
+        return None, physical
     tok = _expand(operands[0])
     if tok is None or (tok.startswith("~") and tok != "~"):
-        return None  # a variable, glob, substitution or ~user
-    if not os.path.isabs(tok) and cwd is None:
-        return None
+        return None, physical  # a variable, glob, substitution or ~user
+    return tok, physical
+
+
+def _cd_destination(tok, physical, cwd):
+    """Where ``cd tok`` from *cwd* leads. The operand is chained logically, as
+    ``cd`` (``-L``) does: ``a/..`` is the directory that holds ``a``, even
+    when ``a`` is a symlink. ``-P`` resolves symlinks, like the shell."""
     if physical:
         return os.path.realpath(_physical_join(cwd, tok))
-    return os.path.abspath(os.path.join(cwd, tok) if cwd is not None else tok)
+    return os.path.abspath(os.path.join(cwd, tok))
+
+
+def _after_cd(st, dirs, uncertain):
+    """The directories after the simple command *st* run from *dirs*;
+    *uncertain* when the cd is joined to its neighbour by || or followed by &."""
+    if st.cmd in _DIRECTORY_STACK_CMDS:
+        return _Dirs(dirs.cands, True)
+    if st.cmd != "cd":
+        return dirs
+    tok, physical = _cd_operand(st.args)
+    if tok is None:
+        return _Dirs(dirs.cands, True)
+    dests = tuple(_cd_destination(tok, physical, c) for c in dirs.cands)
+    if uncertain or (dirs.unknown and not os.path.isabs(tok)):
+        return _capped(dirs.cands + dests, True)
+    return _capped(dests, False)
 
 
 def _leaves_on_failure(items, n):
-    """True if the pipeline at *n* is followed by ``|| exit [n]`` or
-    ``|| return [n]``: when it fails, the shell does not go on."""
-    if n + 2 >= len(items) or items[n + 1] != ("sep", "||") or items[n + 2][0] != "pipeline":
+    """True if the item at *n* is ``||`` followed by ``exit [n]`` or
+    ``return [n]``: when what came before fails, the shell does not go on."""
+    if n + 1 >= len(items) or items[n] != ("sep", "||") or items[n + 1][0] != "pipeline":
         return False
-    stages = items[n + 2][1]
+    stages = items[n + 1][1]
     if len(stages) != 1:
         return False
     st = _Stage(stages[0])
     return st.cmd in ("exit", "return") and len(st.args) <= 1
 
 
-def _after_simple_command(st, cwd, before, after):
-    """The directory after the simple command *st*, run from *cwd*, between
-    the separators *before* and *after* (None for ``|| exit``)."""
-    if st.cmd in _DIRECTORY_STACK_CMDS:
-        return None
-    if st.cmd != "cd":
-        return cwd
-    if before == "||" or after in ("||", "&"):
-        return None
-    return _cd_destination(st.args, cwd)
-
-
 def _located_pipelines(code, ctx):
-    """Yield (stages, cwd) for every pipeline of *code*, with the directory
-    its relative paths resolve against (None when it cannot be known)."""
+    """Yield (stages, dirs) for every pipeline of *code*, with the directories
+    its relative paths resolve against (a _Dirs)."""
     items = list(_sequence(code))
-    cwd, saved, before = ctx.cwd, [], None
+    cur = chain = ctx.dirs
+    saved, before = [], None
     for n, (kind, value) in enumerate(items):
         if kind == "sep":
             if value == "(":
-                saved.append(cwd)
-            elif value == ")" and saved:
-                cwd = saved.pop()
+                saved.append((cur, chain))
+                chain = cur
+            elif value == ")":
+                if saved:
+                    cur, chain = saved.pop()
+            elif value == "||" and _leaves_on_failure(items, n):
+                chain = cur  # past this point every earlier command succeeded
+            elif value != "&&":
+                cur = chain  # ; newline & ||: any cd of the chain may have failed
             before = value
             continue
         stages = [_Stage(st) for st in value]
-        yield stages, cwd
+        yield stages, cur
         if len(stages) == 1:
             after = items[n + 1][1] if n + 1 < len(items) else None
-            if _leaves_on_failure(items, n):
-                after = None
-            cwd = _after_simple_command(stages[0], cwd, before, after)
+            uncertain = before == "||" or (after == "||" and not _leaves_on_failure(items, n + 1)) or after == "&"
+            cur = _after_cd(stages[0], cur, uncertain)
+            chain = chain.union(cur)
         before = None
 
 
+def _relative_paths(tok, dirs):
+    """The absolute paths *tok* may name from *dirs*: one for an absolute
+    word, one per candidate for a relative one, none when it cannot be known."""
+    if not _needs_cwd(tok):
+        path = _resolve(tok, None)
+        return [path] if path else []
+    return list(dict.fromkeys(_resolve(tok, c) for c in dirs.cands))
+
+
 def _write_targets(located):
-    """Yield (token, path, agent_content, cwd) for every redirection and tee
-    target, with the directory the shell resolves it against."""
-    for stages, cwd in located:
+    """Yield (token, agent_content, dirs) for every redirection and tee
+    target, with the directories the shell may resolve it against."""
+    for stages, dirs in located:
         previous_agent = False
         for st in stages:
             for tok in st.targets:
-                yield tok, _resolve(tok, cwd), st.agent, cwd
+                yield tok, st.agent, dirs
             if st.cmd == "tee":
                 for tok in st.args:
                     if not tok.startswith("-"):
-                        yield tok, _resolve(tok, cwd), previous_agent, cwd
+                        yield tok, previous_agent, dirs
             previous_agent = st.agent
+
+
+def _target_decisions(policy, tok, agent, dirs, payload, ws_root):
+    """Decisions for a write target *tok* the shell may resolve from *dirs*:
+    a guard file is denied, anything else goes through the write policy. A
+    plain relative target under an unknown directory is denied."""
+    if dirs.unknown and _needs_cwd(tok):
+        return [_unknown_cwd_denial(policy, tok)]
+    out = []
+    for path in _relative_paths(tok, dirs):
+        if policy.is_guard_target(path, ws_root):
+            out.append(policy.deny(_guard_message(tok)))
+        else:
+            out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
+    return out
 
 
 def _unknown_cwd_denial(policy, tok):
@@ -901,26 +974,24 @@ def _is_mount_folder_target(path, ws_root, policy):
 def _command_decisions(located, ws_root, policy):
     """ln into the mount folders, and write verbs on the guard files."""
     out = []
-    for stages, cwd in located:
+    for stages, dirs in located:
         for st in stages:
-            if st.cmd == "ln":
-                dest = _ln_destination(st, cwd)
-                if dest and _is_mount_folder_target(dest, ws_root, policy):
-                    out.append(
-                        policy.deny(
-                            "Blocked: `ln` into projects/ or mesh/. Those folders hold "
-                            "the mounts mAIcelium manages, and a hand-made link there "
-                            "becomes a write root. Mount repos with `mai add <name> "
-                            "<path>`, layers with `mai add-layer <name> <path>` and MCP "
-                            "sources with `mai add-mcp <path>`."
-                        )
+            dests = {_ln_destination(st, c) for c in dirs.cands} if st.cmd == "ln" else ()
+            if any(d and _is_mount_folder_target(d, ws_root, policy) for d in dests):
+                out.append(
+                    policy.deny(
+                        "Blocked: `ln` into projects/ or mesh/. Those folders hold "
+                        "the mounts mAIcelium manages, and a hand-made link there "
+                        "becomes a write root. Mount repos with `mai add <name> "
+                        "<path>`, layers with `mai add-layer <name> <path>` and MCP "
+                        "sources with `mai add-mcp <path>`."
                     )
+                )
             if _writes_operands(st):
                 for tok in st.args:
                     if tok.startswith("-"):
                         continue
-                    path = _resolve(tok, cwd)
-                    if path and policy.is_guard_target(path, ws_root):
+                    if any(policy.is_guard_target(p, ws_root) for p in _relative_paths(tok, dirs)):
                         out.append(policy.deny(_guard_message(tok)))
     return out
 
@@ -969,7 +1040,7 @@ def _shell_command_string(st):
 
 def _nested_decisions(located, payload, ws_root, policy, ctx):
     out = []
-    for stages, cwd in located:
+    for stages, dirs in located:
         for st in stages:
             inner = _shell_command_string(st)
             if inner is None or _LONE_EXPANSION.fullmatch(inner):
@@ -983,7 +1054,7 @@ def _nested_decisions(located, payload, ws_root, policy, ctx):
                     )
                 )
                 continue
-            nested = _Context(cwd, ctx.depth + 1)
+            nested = _Context(dirs, ctx.depth + 1)
             out.append(_evaluate(inner, payload, ws_root, policy, None, nested))
     return out
 
@@ -994,19 +1065,12 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None)
     *ctx* is the evaluation context; by default the payload ``cwd`` at depth 0.
     """
     if ctx is None:
-        ctx = _Context(_payload_cwd(payload))
+        ctx = _Context(_Dirs((_payload_cwd(payload),), False))
     located = list(_located_pipelines(code, ctx))
     out = _command_decisions(located, ws_root, policy)
     out.extend(_nested_decisions(located, payload, ws_root, policy, ctx))
-    for tok, path, agent, cwd in _write_targets(located):
-        if path is None:
-            if cwd is None and _needs_cwd(tok):
-                out.append(_unknown_cwd_denial(policy, tok))
-            continue
-        if policy.is_guard_target(path, ws_root):
-            out.append(policy.deny(_guard_message(tok)))
-        else:
-            out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
+    for tok, agent, dirs in _write_targets(located):
+        out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
     if dialect is not None:
         out.extend(_dialect_decisions(located, payload, ws_root, policy, dialect))
     return out
@@ -1037,31 +1101,25 @@ def _dialect_readings(pipelines, dialect):
             previous_agent = st.agent
 
 
-def _dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy):
+def _dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy):
     out = []
     for tok in reading.links:
-        dest = _resolve(tok, cwd)
-        if dest and _is_mount_folder_target(dest, ws_root, policy):
+        if any(_is_mount_folder_target(p, ws_root, policy) for p in _relative_paths(tok, dirs)):
             out.append(policy.deny(_LINK_MOUNT_MESSAGE))
-    for tok in reading.operands + reading.writes:
-        path = _resolve(tok, cwd)
-        if path and policy.is_guard_target(path, ws_root):
+    for tok in reading.operands:
+        if any(policy.is_guard_target(p, ws_root) for p in _relative_paths(tok, dirs)):
             out.append(policy.deny(_guard_message(tok)))
     agent = reading.agent or previous_agent
     for tok in reading.writes:
-        path = _resolve(tok, cwd)
-        if path is None and cwd is None and _needs_cwd(tok):
-            out.append(_unknown_cwd_denial(policy, tok))
-        elif path is not None and not policy.is_guard_target(path, ws_root):
-            out.append(_target_decision(policy, tok, path, agent, payload, ws_root))
+        out.extend(_target_decisions(policy, tok, agent, dirs, payload, ws_root))
     return out
 
 
 def _dialect_decisions(located, payload, ws_root, policy, dialect):
     out = []
-    for stages, cwd in located:
+    for stages, dirs in located:
         for reading, previous_agent in _dialect_readings([stages], dialect):
-            out.extend(_dialect_reading_decisions(reading, previous_agent, cwd, payload, ws_root, policy))
+            out.extend(_dialect_reading_decisions(reading, previous_agent, dirs, payload, ws_root, policy))
     return out
 
 
