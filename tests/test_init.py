@@ -57,21 +57,9 @@ def test_init_creates_directory_tree(tmp_path):
     assert rc == 0
 
     expected = [
-        "mesh/skills/_common/code-review",
-        "mesh/skills/_common/debug",
-        "mesh/skills/_common/documentation",
-        "mesh/skills/_common/git-workflow",
-        "mesh/skills/_common/planning",
-        "mesh/skills/_common/refactoring",
-        "mesh/skills/_common/security-review",
-        "mesh/skills/_common/testing",
-        "mesh/skills/_common/workspace-guide",
+        "mesh/skills/_common",
         "mesh/skills/_clients",
-        "mesh/skills/_domains/frontend-react",
-        "mesh/skills/_domains/backend-python",
-        "mesh/skills/_domains/devops",
-        "mesh/skills/_domains/obsidian",
-        "mesh/skills/_domains/cursor",
+        "mesh/skills/_domains",
         "mesh/layers",
         "mesh/rules",
         "mesh/prompts",
@@ -450,9 +438,8 @@ def test_init_directory_tree_without_symlink_privilege(tmp_path, monkeypatch):
 
     # The canonical directory tree must be in place.
     expected_dirs = [
-        "mesh/skills/_common/code-review",
-        "mesh/skills/_common/testing",
-        "mesh/skills/_domains/frontend-react",
+        "mesh/skills/_common",
+        "mesh/skills/_domains",
         "mesh/layers",
         "mesh/rules",
         "mesh/prompts",
@@ -503,6 +490,7 @@ def test_init_creates_relative_claude_skill_links(tmp_path):
     init._create_directory_tree(str(root))
 
     populated = root / "mesh" / "skills" / "_common" / "code-review"
+    populated.mkdir()
     (populated / "SKILL.md").write_text(
         "---\nname: code-review\ndescription: d\n---\nbody\n", encoding="utf-8"
     )
@@ -537,6 +525,7 @@ def test_init_claude_skills_never_writes_to_home(tmp_path, monkeypatch):
     root.mkdir()
     init._create_directory_tree(str(root))
     populated = root / "mesh" / "skills" / "_common" / "planning"
+    populated.mkdir()
     (populated / "SKILL.md").write_text(
         "---\nname: planning\ndescription: d\n---\nbody\n", encoding="utf-8"
     )

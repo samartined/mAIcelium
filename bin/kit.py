@@ -48,14 +48,9 @@ import subprocess
 import sys
 
 from _lib.layer_kit import generator, importer
-from _lib.platform import resolve_root
+from _lib.platform import caller_path, resolve_root
 
 KITS = "kits"
-
-
-def _caller_path(path):
-    return os.path.abspath(os.path.join(os.environ.get("MAICELIUM_CALLER_CWD") or os.getcwd(),
-                                        os.path.expanduser(path)))
 
 
 def _kit_path(path):
@@ -65,7 +60,7 @@ def _kit_path(path):
     if not os.path.isabs(path) and not os.path.dirname(path) and not path.startswith("~") and path not in (".", ".."):
         os.makedirs(kits, exist_ok=True)
         return os.path.join(kits, path)
-    full = os.path.realpath(_caller_path(path))
+    full = os.path.realpath(caller_path(path))
     if _inside(full, root) and not _inside(full, kits):
         raise generator.LayerError(
             "%s is inside the mAIcelium workspace, whose own git repo may be public. Put kits in "
@@ -152,7 +147,7 @@ def _share(args):
     name, owner = _name_and_owner(args, folder)
     only = [part for value in args.only for part in value.split(",") if part]
     exclude = [part for value in args.exclude for part in value.split(",") if part]
-    skills, rules = generator.select(_caller_path(args.source), only=only, exclude=exclude)
+    skills, rules = generator.select(caller_path(args.source), only=only, exclude=exclude)
     report = generator.create(folder, name=name, owner=owner, with_skills=skills, with_rules=rules, allow=args.allow)
     _print_created(report, name, owner)
 
@@ -169,7 +164,7 @@ def _update(args):
 
 def _import(args):
     if args.step == "plan":
-        mapping = importer.plan(_caller_path(args.source))
+        mapping = importer.plan(caller_path(args.source))
         out = _kit_path(args.out)
         importer.save(mapping, out)
         counts = collections.Counter(entry["kind"] for entry in mapping["items"])

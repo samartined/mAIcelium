@@ -29,7 +29,7 @@ from _lib.context import (
 )
 from _lib.conventions import load_conventions
 from _lib.platform import check_symlink_privilege, is_windows, resolve_root
-from _lib.symlinks import detect_junction, find_broken_symlinks
+from _lib.symlinks import detect_junction, find_broken_symlinks, is_mesh_reflection
 from _lib.workspace import load_workspace_section
 
 
@@ -38,7 +38,7 @@ from _lib.workspace import load_workspace_section
 @dataclasses.dataclass
 class Action:
     """Single side-effecting operation to bring the workspace into sync."""
-    kind: str  # "link" | "unlink" | "mkdir" | "rmtree" | "warn" | "drift"
+    kind: str  # "link" | "unlink" | "mkdir" | "rmdir" | "rmtree" | "warn" | "drift"
     src: str = ""
     dst: str = ""
     note: str = ""
@@ -107,6 +107,16 @@ def _deep_equal(a, b):
 
 # ── Planning helpers ────────────────────────────────────────────────────────
 
+def _is_empty_real_dir(path):
+    """True if `path` is a real directory (not a link or junction) with no entries."""
+    if os.path.islink(path) or detect_junction(path) or not os.path.isdir(path):
+        return False
+    try:
+        return not os.listdir(path)
+    except OSError:
+        return False
+
+
 def _broken_unlink_actions(directory, maxdepth=None, label=""):
     """Emit unlink actions for every dangling symlink under directory."""
     actions = []
@@ -121,6 +131,9 @@ def _safe_link_actions(src_abs, dst_abs, fix_drift, root,
 
     - If already correct: return [] (no-op).
     - If stale symlink: return [link] (overwrites).
+    - If a real directory with no entries at all: [rmdir, link]. Older `init`
+      versions left such placeholders (#63); there is nothing in them to lose,
+      so they are not drift.
     - If real file/dir matching content: drift detection.
         - identical + fix_drift: rmtree/unlink + link
         - identical + not fix_drift: [drift identical]
@@ -137,6 +150,13 @@ def _safe_link_actions(src_abs, dst_abs, fix_drift, root,
     if _is_correct_relative_symlink(dst_abs, src_abs):
         return actions
     if os.path.islink(dst_abs):
+        actions.append(Action(
+            kind="link", src=src_abs, dst=dst_abs,
+            target_is_directory=target_is_directory,
+        ))
+        return actions
+    if _is_empty_real_dir(dst_abs):
+        actions.append(Action(kind="rmdir", dst=dst_abs, note="empty placeholder"))
         actions.append(Action(
             kind="link", src=src_abs, dst=dst_abs,
             target_is_directory=target_is_directory,
@@ -317,6 +337,20 @@ def _plan_layer_materialization(root, layers, fix_drift):
             kind="info", note=f"Layer '{name}' materialized into mesh/ (client: {client})",
         ))
 
+    # mesh/skills/_common and _domains hold only layer reflections. An empty
+    # real folder there that no layer claims is a placeholder from an older
+    # `init` (#63): remove it, so it neither hides a native skill of the same
+    # name nor gets reflected as an empty skill. _clients/<client>/ folders are
+    # containers the sync creates and are left alone.
+    for bucket_dir in (mesh_skills_common, mesh_skills_domain):
+        if not os.path.isdir(bucket_dir):
+            continue
+        for entry in sorted(os.listdir(bucket_dir)):
+            dst = os.path.join(bucket_dir, entry)
+            if os.path.normcase(dst) in claimed or not _is_empty_real_dir(dst):
+                continue
+            actions.append(Action(kind="rmdir", dst=dst, note="orphan placeholder"))
+
     return actions
 
 
@@ -472,6 +506,37 @@ def _plan_skills_for(target_dir, root):
     return actions
 
 
+def _plan_code_only_cleanup(root):
+    """Unlink the import links a code-only project left (#75).
+
+    For each mounted project flagged `code_only: true`, every `<project>--*`
+    link in .cursor/rules, .cursor/skills-cursor and .claude/skills that is not
+    a mesh reflection goes; a same-named layer's reflections stay. Planned
+    before the reflections so that, when a layer and the project ship the same
+    flat name, the layer's link recreated later in the run is not removed.
+    """
+    actions = []
+    projects_dir = os.path.join(root, "projects")
+    if not os.path.isdir(projects_dir):
+        return actions
+    code_only = load_workspace_section(root, "code_only_projects", warn_on_empty=False)
+    folders = [os.path.join(root, *parts) for parts in
+               ((".cursor", "rules"), (".cursor", "skills-cursor"), (".claude", "skills"))]
+    for project_name in code_only:
+        if not os.path.isdir(os.path.join(projects_dir, project_name)):
+            continue
+        prefix = f"{project_name}--"
+        for folder in folders:
+            if not os.path.isdir(folder):
+                continue
+            for entry in sorted(os.listdir(folder)):
+                full = os.path.join(folder, entry)
+                if (entry.startswith(prefix) and os.path.islink(full)
+                        and not is_mesh_reflection(full, root)):
+                    actions.append(Action(kind="unlink", dst=full, note="code-only"))
+    return actions
+
+
 def _plan_project_imports(root, conventions):
     """Mirror per-project rules/skills/data_dirs into .cursor/, .claude/ and .agents/projects/.
 
@@ -482,6 +547,10 @@ def _plan_project_imports(root, conventions):
     Project skills are reflected into BOTH .cursor/skills-cursor/ and
     .claude/skills/ under the same `<project>--<skill>` name, so a plugged-in
     project's skills are natively discoverable in Claude Code too.
+
+    A project flagged `code_only: true` in WORKSPACE.md gets no rule or skill
+    import (its leftover import links go in `_plan_code_only_cleanup`). Its
+    data directories are linked as for any project.
     """
     actions = []
     projects_dir = os.path.join(root, "projects")
@@ -496,16 +565,18 @@ def _plan_project_imports(root, conventions):
     cursor_rules_dir = os.path.join(root, ".cursor", "rules")
     cursor_skills_dir = os.path.join(root, ".cursor", "skills-cursor")
     claude_skills_dir = os.path.join(root, ".claude", "skills")
+    code_only = set(load_workspace_section(root, "code_only_projects", warn_on_empty=False))
 
     for project_name in sorted(os.listdir(projects_dir)):
         link = os.path.join(projects_dir, project_name)
         if not os.path.isdir(link):
             continue
         repo_path = os.path.realpath(link)
+        imports = project_name not in code_only
 
         # Project rules
         rules_dir = os.path.join(repo_path, data_dir_name, rules_subdir)
-        if os.path.isdir(rules_dir):
+        if imports and os.path.isdir(rules_dir):
             for entry in sorted(os.listdir(rules_dir)):
                 src = os.path.join(rules_dir, entry)
                 if not os.path.isfile(src):
@@ -516,7 +587,7 @@ def _plan_project_imports(root, conventions):
         # Project skills (all configured skills subdirs)
         for skills_subdir in skills_subdirs:
             skills_dir = os.path.join(repo_path, data_dir_name, skills_subdir)
-            if not os.path.isdir(skills_dir):
+            if not imports or not os.path.isdir(skills_dir):
                 continue
             for entry in sorted(os.listdir(skills_dir)):
                 src = os.path.join(skills_dir, entry)
@@ -683,6 +754,9 @@ def plan_phase2(root, conventions, mcp_source):
     """
     actions = []
 
+    # 3b. Import links a code-only project left (before the reflections).
+    actions.extend(_plan_code_only_cleanup(root))
+
     # 4. Global/domain/client rules → .cursor/rules/
     actions.extend(_plan_rules_for(os.path.join(root, ".cursor", "rules"), root))
 
@@ -693,6 +767,10 @@ def plan_phase2(root, conventions, mcp_source):
     actions.extend(_plan_rules_for(agents_rules, root))
 
     # 6. Native + _common + _domains + _clients skills → .cursor/skills-cursor/
+    # Its broken links were cleaned in phase 1, before phase 1 removed orphan
+    # placeholders; clean again so no link to a removed one survives the run.
+    actions.extend(_broken_unlink_actions(
+        os.path.join(root, ".cursor", "skills-cursor"), label=".cursor/skills-cursor"))
     actions.extend(_plan_skills_for(
         os.path.join(root, ".cursor", "skills-cursor"), root))
 
@@ -758,6 +836,9 @@ def _print_action(action):
     elif action.kind == "unlink":
         suffix = f" [{action.note}]" if action.note else ""
         print(f"  unlink: {action.dst}{suffix}")
+    elif action.kind == "rmdir":
+        suffix = f" [{action.note}]" if action.note else ""
+        print(f"  rmdir: {action.dst}{suffix}")
     elif action.kind == "rmtree":
         suffix = f" [{action.note}]" if action.note else ""
         print(f"  rmtree: {action.dst}{suffix}")
@@ -795,6 +876,12 @@ def execute(actions, dry_run=False):
             try:
                 if os.path.islink(action.dst) or os.path.lexists(action.dst):
                     os.unlink(action.dst)
+            except OSError:
+                pass
+        elif action.kind == "rmdir":
+            # Never recursive: only an empty real directory goes.
+            try:
+                os.rmdir(action.dst)
             except OSError:
                 pass
         elif action.kind == "rmtree":

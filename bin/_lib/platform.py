@@ -23,6 +23,25 @@ def resolve_root():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+def caller_cwd():
+    """The directory relative paths on the command line are read from.
+
+    `mai` runs every verb with the workspace root as the process directory and
+    exports the caller's directory as MAICELIUM_CALLER_CWD; run directly, the
+    process directory is the caller's.
+    """
+    return os.environ.get("MAICELIUM_CALLER_CWD") or os.getcwd()
+
+
+def caller_path(path):
+    """Absolute form of a path given on the command line, `~` expanded.
+
+    A relative path is joined to `caller_cwd()`; the result is not resolved
+    through symlinks (callers apply `os.path.realpath` as they need).
+    """
+    return os.path.abspath(os.path.join(caller_cwd(), os.path.expanduser(path)))
+
+
 def is_windows():
     """True when running on Windows."""
     return platform.system() == "Windows"

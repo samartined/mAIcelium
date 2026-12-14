@@ -85,41 +85,15 @@ _SETTINGS_JSON = """\
 
 # ── Directory layout ────────────────────────────────────────────────────────
 
-_COMMON_SKILLS = [
-    "code-review",
-    "debug",
-    "documentation",
-    "git-workflow",
-    "planning",
-    "refactoring",
-    "security-review",
-    "testing",
-    "workspace-guide",
-]
-
-_DOMAIN_SKILLS = [
-    "frontend-react",
-    "backend-python",
-    "devops",
-    "obsidian",
-    "cursor",
-]
-
-
 def _create_directory_tree(root):
     """Create the canonical mAIcelium directory tree under root."""
     dirs = []
 
-    # mesh/skills/_common/<skill>
-    for skill in _COMMON_SKILLS:
-        dirs.append(os.path.join(root, "mesh", "skills", "_common", skill))
-
-    # mesh/skills/_clients (empty placeholder)
-    dirs.append(os.path.join(root, "mesh", "skills", "_clients"))
-
-    # mesh/skills/_domains/<domain>
-    for domain in _DOMAIN_SKILLS:
-        dirs.append(os.path.join(root, "mesh", "skills", "_domains", domain))
+    # mesh/skills/{_common,_domains,_clients}: structural folders only. Their
+    # children are layer reflections the sync creates; a real placeholder
+    # folder in their place would block the layer's link (#63).
+    for bucket in ("_common", "_domains", "_clients"):
+        dirs.append(os.path.join(root, "mesh", "skills", bucket))
 
     # mesh/layers and other mesh subdirs
     dirs.append(os.path.join(root, "mesh", "layers"))

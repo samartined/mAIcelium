@@ -5,6 +5,9 @@ Replaces three ad-hoc parsers in bin/_lib.sh:
 - _load_mcp_source    -> load_workspace_section(root, "mcp_source")
 - _load_no_inline_projects -> load_workspace_section(root, "no_inline_projects")
 
+`code_only_projects` (projects mounted with `add_project.py --code-only`) is
+read with the same per-entry flag parser.
+
 The parser is YAML-light: top-level keys end with ':', list items start
 with '- name:', and section ends at the next top-level key. No PyYAML
 dependency — keeps cross-platform install footprint zero.
@@ -12,7 +15,7 @@ dependency — keeps cross-platform install footprint zero.
 import os
 import sys
 
-KNOWN_SECTIONS = ("mesh_layers", "mcp_source", "no_inline_projects")
+KNOWN_SECTIONS = ("mesh_layers", "mcp_source", "no_inline_projects", "code_only_projects")
 
 
 class WorkspaceParseError(RuntimeError):
@@ -128,10 +131,13 @@ def _parse_mcp_source(lines, root):
     return source if source.get("path") else None
 
 
-def _parse_no_inline_projects(lines):
-    """Return list of project names with context_inline: false.
+def _parse_projects_with_flag(lines, key, value):
+    """Return the names of `projects:` entries whose `<key>:` equals `value`.
 
-    NOTE: bin/_lib.sh has a latent bug where, when a boundary key (e.g.
+    Only the `projects:` section is read: parsing stops at the next top-level
+    key. Values compare case-insensitively.
+
+    NOTE: bin/_lib.sh had a latent bug where, when a boundary key (e.g.
     `mesh_layers:`) immediately follows the last `- name:` entry, the same
     name is appended twice (once at the boundary, once at the post-loop flush).
     This Python port deduplicates the result instead of replicating the bug —
@@ -142,10 +148,11 @@ def _parse_no_inline_projects(lines):
     result = []
     in_section = False
     current_name = None
-    current_no_inline = False
+    current_match = False
+    prefix = f"{key}:"
 
     def _flush():
-        if current_name and current_no_inline and current_name not in result:
+        if current_name and current_match and current_name not in result:
             result.append(current_name)
 
     for line in lines:
@@ -163,19 +170,29 @@ def _parse_no_inline_projects(lines):
         if stripped.startswith("- name:"):
             _flush()
             current_name = stripped.split(":", 1)[1].strip()
-            current_no_inline = False
-        elif stripped.startswith("context_inline:") and current_name is not None:
-            val = stripped.split(":", 1)[1].strip().lower()
-            current_no_inline = val == "false"
+            current_match = False
+        elif stripped.startswith(prefix) and current_name is not None:
+            current_match = stripped.split(":", 1)[1].strip().lower() == value
 
     _flush()
     return result
 
 
+def _parse_no_inline_projects(lines):
+    """Return list of project names with context_inline: false."""
+    return _parse_projects_with_flag(lines, "context_inline", "false")
+
+
+def _parse_code_only_projects(lines):
+    """Return list of project names with code_only: true (#75)."""
+    return _parse_projects_with_flag(lines, "code_only", "true")
+
+
 def load_workspace_section(root, section, warn_on_empty=True):
     """Load one section of WORKSPACE.md.
 
-    section: one of "mesh_layers", "mcp_source", "no_inline_projects".
+    section: one of "mesh_layers", "mcp_source", "no_inline_projects",
+             "code_only_projects".
     warn_on_empty: emit stderr warning if WORKSPACE.md is non-empty but
                    the parser returned empty result (likely malformed).
 
@@ -183,6 +200,7 @@ def load_workspace_section(root, section, warn_on_empty=True):
         - mesh_layers:        list[dict]   (may be empty)
         - mcp_source:         dict | None  (None if no path)
         - no_inline_projects: list[str]    (may be empty)
+        - code_only_projects: list[str]    (may be empty)
     """
     if section not in KNOWN_SECTIONS:
         raise ValueError(f"Unknown section: {section!r}. Known: {KNOWN_SECTIONS}")
@@ -193,6 +211,8 @@ def load_workspace_section(root, section, warn_on_empty=True):
         result = _parse_mesh_layers(lines, root)
     elif section == "mcp_source":
         result = _parse_mcp_source(lines, root)
+    elif section == "code_only_projects":
+        result = _parse_code_only_projects(lines)
     else:
         result = _parse_no_inline_projects(lines)
 
