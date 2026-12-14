@@ -150,7 +150,7 @@ as a layer and as a project.
 The `mai` command router (`maicelium_cli.py`) ships with a few deliberate
 limitations, pinned by tests so any future change is explicit:
 
-- **Editable install only.** `mai` is supported via `pip install -e .` (or the
+- **Editable install only.** `mai` is supported via `pipx install -e .` or `pip install -e .` (or the
   committed `./mai` / `mai.cmd` shims). A non-editable wheel copies
   `maicelium_cli.py` into `site-packages` and severs its link to the sibling
   `bin/` directory, so a detached install must set `MAICELIUM_ROOT` (or run from
