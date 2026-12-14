@@ -29,7 +29,7 @@ from _lib.context import (
 )
 from _lib.conventions import load_conventions
 from _lib.platform import check_symlink_privilege, is_windows, resolve_root
-from _lib.symlinks import detect_junction, find_broken_symlinks
+from _lib.symlinks import detect_junction, find_broken_symlinks, is_mesh_reflection
 from _lib.workspace import load_workspace_section
 
 
@@ -506,6 +506,21 @@ def _plan_skills_for(target_dir, root):
     return actions
 
 
+def _code_only_unlink_actions(root, project_name, folders):
+    """Unlink the `<project>--*` import links in `folders` (mesh reflections stay)."""
+    actions = []
+    prefix = f"{project_name}--"
+    for folder in folders:
+        if not os.path.isdir(folder):
+            continue
+        for entry in sorted(os.listdir(folder)):
+            full = os.path.join(folder, entry)
+            if (entry.startswith(prefix) and os.path.islink(full)
+                    and not is_mesh_reflection(full, root)):
+                actions.append(Action(kind="unlink", dst=full, note="code-only"))
+    return actions
+
+
 def _plan_project_imports(root, conventions):
     """Mirror per-project rules/skills/data_dirs into .cursor/, .claude/ and .agents/projects/.
 
@@ -516,6 +531,11 @@ def _plan_project_imports(root, conventions):
     Project skills are reflected into BOTH .cursor/skills-cursor/ and
     .claude/skills/ under the same `<project>--<skill>` name, so a plugged-in
     project's skills are natively discoverable in Claude Code too.
+
+    A project flagged `code_only: true` in WORKSPACE.md gets no rule or skill
+    import, and the `<project>--*` import links an earlier import left in those
+    three folders are removed; mesh reflections of a same-named layer stay (#75).
+    Its data directories are linked as for any project.
     """
     actions = []
     projects_dir = os.path.join(root, "projects")
@@ -530,16 +550,22 @@ def _plan_project_imports(root, conventions):
     cursor_rules_dir = os.path.join(root, ".cursor", "rules")
     cursor_skills_dir = os.path.join(root, ".cursor", "skills-cursor")
     claude_skills_dir = os.path.join(root, ".claude", "skills")
+    code_only = set(load_workspace_section(root, "code_only_projects", warn_on_empty=False))
 
     for project_name in sorted(os.listdir(projects_dir)):
         link = os.path.join(projects_dir, project_name)
         if not os.path.isdir(link):
             continue
         repo_path = os.path.realpath(link)
+        imports = project_name not in code_only
+        if not imports:
+            actions.extend(_code_only_unlink_actions(
+                root, project_name,
+                (cursor_rules_dir, cursor_skills_dir, claude_skills_dir)))
 
         # Project rules
         rules_dir = os.path.join(repo_path, data_dir_name, rules_subdir)
-        if os.path.isdir(rules_dir):
+        if imports and os.path.isdir(rules_dir):
             for entry in sorted(os.listdir(rules_dir)):
                 src = os.path.join(rules_dir, entry)
                 if not os.path.isfile(src):
@@ -550,7 +576,7 @@ def _plan_project_imports(root, conventions):
         # Project skills (all configured skills subdirs)
         for skills_subdir in skills_subdirs:
             skills_dir = os.path.join(repo_path, data_dir_name, skills_subdir)
-            if not os.path.isdir(skills_dir):
+            if not imports or not os.path.isdir(skills_dir):
                 continue
             for entry in sorted(os.listdir(skills_dir)):
                 src = os.path.join(skills_dir, entry)

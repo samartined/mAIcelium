@@ -12,7 +12,8 @@ existing directories, the command errors and asks for --path/--name.
 - Imports project rules into .cursor/rules/<name>--<rulename> (unless --code-only).
 - Imports project skills into .cursor/skills-cursor/<name>--<skillname> and
   .claude/skills/<name>--<skillname> (unless --code-only).
-- Appends an entry under `projects:` in WORKSPACE.md.
+- Appends an entry under `projects:` in WORKSPACE.md; with --code-only the entry
+  carries `code_only: true`, so the sync does not import them either.
 - Regenerates .claude/projects-context.md and mAIcelium.code-workspace.
 
 Python port of bin/add_project.sh.
@@ -32,7 +33,11 @@ from _lib.context import (
 )
 from _lib.conventions import load_conventions
 from _lib.platform import caller_cwd, caller_path, create_link, resolve_root
-from _lib.workspace_writer import add_project_entry, create_workspace_template
+from _lib.workspace_writer import (
+    add_project_entry,
+    create_workspace_template,
+    set_project_flag,
+)
 
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -286,6 +291,9 @@ def main(argv=None):
         print("  Skipping rules/skills import (--code-only)")
 
     _update_workspace_md(root, name, repo_path)
+    if code_only:
+        # Remembered, so the sync does not import them later (#75).
+        set_project_flag(root, name, "code_only", "true")
 
     regenerate_claude_context(root)
     print("  Claude project context updated")

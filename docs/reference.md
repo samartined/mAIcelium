@@ -320,7 +320,7 @@ All scripts live in `bin/` and are executed from the workspace root.
 | `remove_mesh_layer.py` | Remove a mesh layer from `WORKSPACE.md` and clean up its materializations | `python3 bin/remove_mesh_layer.py <name>` |
 | `add_mcp_source.py` | Register an external MCP source in `WORKSPACE.md` and sync | `python3 bin/add_mcp_source.py <path> [--repo URL]` |
 | `remove_mcp_source.py` | Remove the registered MCP source and sync | `python3 bin/remove_mcp_source.py` |
-| `set_project_flag.py` | Set or update a flag on a project entry in `WORKSPACE.md` | `python3 bin/set_project_flag.py <project> <flag> <value>` |
+| `set_project_flag.py` | Set or update a flag on a project entry in `WORKSPACE.md` (`context_inline`, `code_only`) | `python3 bin/set_project_flag.py <project> <flag> <value>` |
 | `kit.py` | Create, share, update or import a kit (see Kits above) | `python3 bin/kit.py <action> ...` |
 | `check_public_text.py` | Fail when tracked text or commit metadata carries personal or client traces | `python3 bin/check_public_text.py [--words-from FILE] [--commits RANGE] [PATH ...]` |
 | `hook_metrics.py` | Count guard denials and heredoc use in Claude Code transcripts, per month | `bin/py.sh bin/hook_metrics.py [--since YYYY-MM] [--all] [--projects-dir DIR]` |
@@ -350,7 +350,13 @@ python3 bin/add_project.py --code-only ~/dev/my-api my-api
 - Fails if the project name already exists (use `remove_project.py` first)
 - Imports project rules as `.cursor/rules/<name>--<rule>`
 - Imports project skills as `.cursor/skills-cursor/<name>--<skill>` and `.claude/skills/<name>--<skill>`
-- `--code-only` links the project without importing its rules and skills; the next sync currently imports them anyway (#75)
+- `--code-only` links the project without importing its rules and skills, and records
+  `code_only: true` in its `WORKSPACE.md` entry, so the sync does not import them either
+  and `.claude/projects-context.md` carries a one-line note instead of them (a same-named
+  layer's rules and skills still appear). The project link, its entry and its
+  `.agents/projects/<name>/` data links are kept. To change it later, run
+  `mai set-flag <name> code_only true|false` and then `mai sync` (or start a new session):
+  `true` removes the import links, `false` brings them back.
 - Checks both `.cursor/skills/` and `.cursor/skills-cursor/` in the project repo
 
 ### `remove_project.py` details

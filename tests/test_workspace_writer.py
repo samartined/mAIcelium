@@ -772,3 +772,54 @@ def test_remove_project_then_remove_layer_leaves_clean_state(tmp_path):
     assert "path: /opt/acme-repo" not in content
     # Last layer removed -> the bare marker is collapsed (existing behaviour).
     assert "mesh_layers:" not in content
+
+
+# ── code_only flag (#75) ─────────────────────────────────────────────────────
+
+
+def test_set_project_flag_code_only_next_to_context_inline(tmp_path):
+    """Both flags live in one entry; setting one leaves the other alone."""
+    _write(
+        tmp_path,
+        """\
+        projects:
+        - name: demo
+          path: /opt/demo
+          context_inline: false
+        - name: other
+          path: /opt/other
+        """,
+    )
+    action, err = set_project_flag(str(tmp_path), "demo", "code_only", "true")
+    assert (action, err) == ("added", "")
+    content = _read(tmp_path)
+    block = content[content.index("- name: demo"):content.index("- name: other")]
+    assert "context_inline: false" in block
+    assert "code_only: true" in block
+
+    action, err = set_project_flag(str(tmp_path), "demo", "code_only", "false")
+    assert (action, err) == ("updated", "")
+    content = _read(tmp_path)
+    assert content.count("code_only:") == 1
+    assert "code_only: false" in content
+    assert "context_inline: false" in content
+
+
+def test_set_project_flag_code_only_before_a_boundary_key(tmp_path):
+    """The flag goes into the entry, not into the section after it."""
+    _write(
+        tmp_path,
+        """\
+        projects:
+        - name: demo
+          path: /opt/demo
+        mesh_layers:
+        - name: demo
+          path: /opt/layer
+        """,
+    )
+    action, err = set_project_flag(str(tmp_path), "demo", "code_only", "true")
+    assert (action, err) == ("added", "")
+    content = _read(tmp_path)
+    assert content.index("code_only: true") < content.index("mesh_layers:")
+    assert content.count("code_only:") == 1

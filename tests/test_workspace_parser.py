@@ -275,3 +275,77 @@ def test_path_traversal_no_escape_allowed(tmp_path):
     raw = "../outside"
     result = _parse_path_value(raw, root)
     assert result == raw
+
+
+# ── code_only projects (#75) ─────────────────────────────────────────────────
+
+
+def test_code_only_projects(tmp_path):
+    root = str(tmp_path)
+    write(
+        root,
+        "WORKSPACE.md",
+        "projects:\n"
+        "- name: lean\n"
+        "  path: /abs/lean\n"
+        "  code_only: true\n"
+        "- name: explicit-off\n"
+        "  path: /abs/off\n"
+        "  code_only: false\n"
+        "- name: plain\n"
+        "  path: /abs/plain\n",
+    )
+    assert load_workspace_section(root, "code_only_projects") == ["lean"]
+    assert load_workspace_section(root, "no_inline_projects") == []
+
+
+def test_code_only_and_context_inline_on_one_entry(tmp_path):
+    root = str(tmp_path)
+    write(
+        root,
+        "WORKSPACE.md",
+        "projects:\n"
+        "- name: both\n"
+        "  path: /abs/both\n"
+        "  context_inline: false\n"
+        "  code_only: true\n"
+        "- name: inline-only\n"
+        "  path: /abs/i\n"
+        "  context_inline: false\n",
+    )
+    assert load_workspace_section(root, "code_only_projects") == ["both"]
+    assert load_workspace_section(root, "no_inline_projects") == ["both", "inline-only"]
+
+
+def test_code_only_stops_at_a_boundary_key_right_after_the_entry(tmp_path):
+    root = str(tmp_path)
+    write(
+        root,
+        "WORKSPACE.md",
+        "projects:\n"
+        "- name: lean\n"
+        "  path: /abs/lean\n"
+        "  code_only: true\n"
+        "mesh_layers:\n"
+        "- name: lean\n"
+        "  path: /abs/layer\n"
+        "  code_only: true\n",
+    )
+    assert load_workspace_section(root, "code_only_projects") == ["lean"]
+
+
+def test_code_only_ignores_the_key_outside_projects(tmp_path):
+    root = str(tmp_path)
+    write(
+        root,
+        "WORKSPACE.md",
+        "mesh_layers:\n"
+        "- name: acme\n"
+        "  path: /abs/layer\n"
+        "  code_only: true\n"
+        "\n"
+        "projects:\n"
+        "- name: acme\n"
+        "  path: /abs/acme\n",
+    )
+    assert load_workspace_section(root, "code_only_projects") == []
