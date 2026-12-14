@@ -36,7 +36,7 @@ This gives you the workspace structure with all the scripts, rules, and skills a
 pipx install -e .
 
 # Verify
-mai --version   # prints e.g. "mai 0.5.13"
+mai --version   # prints e.g. "mai 0.5.14"
 mai --help      # lists all 13 verbs with aliases
 
 # Check which projects are active
