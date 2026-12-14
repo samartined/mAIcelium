@@ -130,11 +130,14 @@ merely unused. Six regression tests pin both directions of the guarantee
 (project removal preserving the layer and vice versa), both section orderings,
 the `mcp_source:` block in between, and the full two-step unplug sequence.
 
-**Open residual (#74).** `remove_project` still deletes every `<name>--*`
-symlink from the mirror folders (`bin/remove_project.py`, `_remove_mirrors`). A
-client layer named like the project reflects its skills and rules under the same
-`<client>--` prefix (`bin/sync_symlinks.py`), so those reflections disappear
-until the next sync.
+**Residual (#74), resolved.** `remove_project` used to delete every `<name>--*`
+symlink from the mirror folders, and a client layer named like the project
+reflects its skills and rules under the same `<client>--` prefix, so those
+reflections disappeared until the next sync. `_remove_mirrors` in
+`bin/remove_project.py` now keeps any link whose own target lies under
+`mesh/rules/` or `mesh/skills/` (`is_mesh_reflection` in `bin/_lib/symlinks.py`).
+It reads the link's first hop only, because one repository can be mounted both
+as a layer and as a project.
 
 ## KI-002 — `mai` CLI: known limitations and intentional trade-offs
 

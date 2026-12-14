@@ -4,7 +4,9 @@
 Usage: remove_project.py <name>
 
 - Removes mirror symlinks <name>--* under .cursor/{rules,skills,skills-cursor},
-  .claude/skills and .agents/{rules,skills}.
+  .claude/skills and .agents/{rules,skills}, except mesh reflections: a layer
+  named like the project (or a skill domain of that name) is reflected under
+  the same prefix, and those links stay.
 - Removes the projects/<name> symlink.
 - Removes the .agents/projects/<name>/ tree (symlinks-only, no real data).
 - Strips the matching `- name: <name>` block from WORKSPACE.md.
@@ -25,6 +27,7 @@ from _lib.context import (
     regenerate_workspace_file,
 )
 from _lib.platform import resolve_root
+from _lib.symlinks import is_mesh_reflection
 from _lib.workspace_writer import remove_project_entry
 
 
@@ -61,7 +64,11 @@ def _list_linked(root):
 
 
 def _remove_mirrors(root, name):
-    """Remove every <name>--* symlink under the mirror directories."""
+    """Remove every <name>--* symlink under the mirror directories.
+
+    Mesh reflections (links into <root>/mesh/rules or <root>/mesh/skills) are
+    kept: they belong to a layer or skill domain that shares the prefix.
+    """
     prefix = f"{name}--"
 
     for dir_parts in MIRROR_DIRS:
@@ -74,7 +81,7 @@ def _remove_mirrors(root, name):
             if not entry.startswith(prefix):
                 continue
             full = os.path.join(mirror_dir, entry)
-            if not os.path.islink(full):
+            if not os.path.islink(full) or is_mesh_reflection(full, root):
                 continue
             try:
                 os.unlink(full)

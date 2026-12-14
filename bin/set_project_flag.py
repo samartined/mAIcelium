@@ -7,11 +7,17 @@ Usage:
 Examples:
     set_project_flag.py private-layer context_inline false
     set_project_flag.py private-layer context_inline true
+    set_project_flag.py my-api code_only true
 
 Supported flags:
     context_inline - when false, project is listed but rules/skills are not
                      inlined in .claude/projects-context.md (avoids duplication
                      from framework repos whose .cursor/ holds all mesh symlinks)
+    code_only      - when true, the project's own rules and skills are neither
+                     reflected into .cursor/ and .claude/skills/ nor written into
+                     .claude/projects-context.md; `add_project.py --code-only`
+                     sets it. The next sync applies a change (removes or
+                     restores the import links).
 
 Python port of bin/set_project_flag.sh.
 """

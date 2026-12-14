@@ -3,7 +3,8 @@
 
 Usage: add_mcp_source.py <path> [--repo URL]
 
-- Validates that <path> exists and is a directory.
+- Validates that <path> exists and is a directory. A relative <path> is read
+  from the caller's directory (MAICELIUM_CALLER_CWD under `mai`).
 - Inserts (or replaces) the `mcp_source:` block in WORKSPACE.md so the
   block lives above `projects:` (ordering: mesh_layers -> mcp_source ->
   projects).
@@ -18,7 +19,7 @@ import argparse
 import os
 import sys
 
-from _lib.platform import resolve_root
+from _lib.platform import caller_path, resolve_root
 from _lib.workspace_writer import set_mcp_source
 import sync_symlinks
 
@@ -53,7 +54,7 @@ def main(argv=None):
     args = _parse_args(argv)
 
     try:
-        src_path = os.path.realpath(args.path)
+        src_path = os.path.realpath(caller_path(args.path))
     except OSError:
         src_path = args.path
 

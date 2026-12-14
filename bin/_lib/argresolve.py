@@ -4,8 +4,9 @@
 PATH. Historically the order was fixed (name first, path second). This helper lets
 the two positionals be given in EITHER order and figures out which is which:
 
-- A PATH points at a directory that exists on disk (resolved relative to the current
-  working directory, so a bare folder name written WITHOUT a slash also counts).
+- A PATH points at a directory that exists on disk (resolved relative to ``base``, the
+  caller's directory, or to the current working directory when no base is given, so a
+  bare folder name written WITHOUT a slash also counts; ``~`` is expanded with a base).
 - A NAME is a bare identifier (``^[a-zA-Z0-9_-]+$`` -- no slash, dot or ``~``).
 
 Resolution (first rule that applies):
@@ -21,8 +22,9 @@ Resolution (first rule that applies):
      name the real path in the "does not exist" message; if that cannot decide, fall
      back to the classic order (name first, path second) for backwards compatibility.
 
-The path is returned RAW; callers apply their own ``os.path.realpath`` / existence
-validation exactly as before.
+The path is returned RAW; callers resolve it against the same base
+(``_lib.platform.caller_path``) and apply their own ``os.path.realpath`` / existence
+validation.
 """
 import os
 import re
@@ -42,9 +44,11 @@ class AmbiguousArgsError(Exception):
         )
 
 
-def _is_existing_dir(value):
-    """True if `value` resolves (relative to cwd) to an existing directory."""
+def _is_existing_dir(value, base=None):
+    """True if `value` resolves (relative to `base`, else to cwd) to an existing directory."""
     try:
+        if base is not None:
+            value = os.path.join(base, os.path.expanduser(value))
         return os.path.isdir(os.path.realpath(value))
     except OSError:
         return False
@@ -55,8 +59,11 @@ def _is_name_like(value):
     return bool(NAME_RE.match(value))
 
 
-def resolve_name_and_path(positionals, name_flag=None, path_flag=None):
+def resolve_name_and_path(positionals, name_flag=None, path_flag=None, base=None):
     """Return ``(name, raw_path)`` from up to two positionals, in either order.
+
+    ``base`` is the directory a relative positional is read from (``mai`` passes the
+    caller's directory); ``None`` keeps the process directory.
 
     Raises:
         AmbiguousArgsError: both positionals are existing dirs and both are bare names.
@@ -84,7 +91,7 @@ def resolve_name_and_path(positionals, name_flag=None, path_flag=None):
     if len(pos) != 2:
         raise ValueError(f"expected 2 positionals, got {len(pos)}")
     a, b = pos
-    a_dir, b_dir = _is_existing_dir(a), _is_existing_dir(b)
+    a_dir, b_dir = _is_existing_dir(a, base), _is_existing_dir(b, base)
 
     if a_dir and not b_dir:
         return b, a  # a is the path

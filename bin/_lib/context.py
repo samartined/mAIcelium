@@ -247,10 +247,23 @@ def _layer_dirs_for(mesh_layers, pname):
     return "", ""
 
 
-def _emit_project(out, pname, repo_path, conventions, mesh_layers, no_inline):
-    """Append the section for one project to the out list."""
+def _emit_project(out, pname, repo_path, conventions, mesh_layers, no_inline,
+                  code_only=()):
+    """Append the section for one project to the out list.
+
+    A project in `code_only` (mounted with `--code-only`) gets a one-line note
+    and none of its own rules or skills; a same-named layer's still appear.
+    """
     out.append(f"### {pname}\n")
     out.append("\n")
+
+    own = pname not in code_only
+    if not own:
+        out.append(
+            "_Code-only project: its own rules and skills are not imported "
+            "(`code_only: true` in WORKSPACE.md)._\n"
+        )
+        out.append("\n")
 
     if pname in no_inline:
         out.append(
@@ -269,7 +282,7 @@ def _emit_project(out, pname, repo_path, conventions, mesh_layers, no_inline):
 
     # ── Rules: project-native + mesh layer ───────────────────────────────────
     has_rules = False
-    rules_dirs = [os.path.join(repo_path, data_dir, rules_subdir)]
+    rules_dirs = [os.path.join(repo_path, data_dir, rules_subdir)] if own else []
     if layer_rules_dir:
         rules_dirs.append(layer_rules_dir)
 
@@ -303,7 +316,7 @@ def _emit_project(out, pname, repo_path, conventions, mesh_layers, no_inline):
     unregistered = []
     seen = set()
 
-    skills_dirs = [os.path.join(repo_path, data_dir, s) for s in skills_subdirs]
+    skills_dirs = [os.path.join(repo_path, data_dir, s) for s in skills_subdirs] if own else []
     if layer_skills_dir:
         skills_dirs.append(layer_skills_dir)
 
@@ -370,7 +383,7 @@ def _emit_project(out, pname, repo_path, conventions, mesh_layers, no_inline):
     if has_data:
         out.append("\n")
 
-    if not has_rules and not has_skills:
+    if own and not has_rules and not has_skills:
         out.append("_No rules or skills found for this project._\n")
     out.append("\n")
 
@@ -440,6 +453,7 @@ def regenerate_claude_context(root):
     conventions = load_conventions(root)
     mesh_layers = load_workspace_section(root, "mesh_layers")
     no_inline = load_workspace_section(root, "no_inline_projects")
+    code_only = load_workspace_section(root, "code_only_projects", warn_on_empty=False)
 
     out = []
     sections = []
@@ -472,7 +486,8 @@ def regenerate_claude_context(root):
             open_section(f"Project: {entry}", "on-demand")
             found_projects = True
             repo_path = os.path.realpath(link)
-            _emit_project(out, entry, repo_path, conventions, mesh_layers, no_inline)
+            _emit_project(out, entry, repo_path, conventions, mesh_layers, no_inline,
+                          code_only)
 
     if not found_projects:
         out.append("_No active projects._\n")

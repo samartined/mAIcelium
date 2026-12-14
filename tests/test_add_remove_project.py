@@ -684,3 +684,168 @@ def test_add_project_code_only_skips_claude_skills(tmp_path, monkeypatch):
 
     assert rc == 0
     assert not (ws / ".claude" / "skills" / "demo--myskill").exists()
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# remove_project keeps the reflections of a same-named mesh layer (#74)
+# ────────────────────────────────────────────────────────────────────────────
+
+_LINK_DIRS = (
+    (".cursor", "rules"),
+    (".cursor", "skills-cursor"),
+    (".claude", "skills"),
+    (".agents", "rules"),
+    (".agents", "skills"),
+)
+
+
+def _sync(ws):
+    """Run one full sync against the temp workspace (imported lazily: it is heavy)."""
+    import sync_symlinks
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = sync_symlinks.main([], root=str(ws))
+    assert rc == 0, buf.getvalue()
+
+
+def _register_layer(ws, name, path):
+    """Write a WORKSPACE.md that registers one mesh layer (projects come later)."""
+    (ws / "WORKSPACE.md").write_text(
+        f"# Active workspace\n\nmesh_layers:\n- name: {name}\n  path: {path}\n",
+        encoding="utf-8",
+    )
+
+
+def _make_client_layer(base, name):
+    """A layer shipping one client skill and one client rule."""
+    layer = base / name
+    (layer / "skills" / "jira-flow").mkdir(parents=True)
+    (layer / "skills" / "jira-flow" / "SKILL.md").write_text("# jira flow\n")
+    (layer / "rules").mkdir(parents=True)
+    (layer / "rules" / f"{name}-conventions.mdc").write_text("# conventions\n")
+    return layer
+
+
+def _links_named(ws, entry):
+    """The folders (as 'a/b') of _LINK_DIRS that hold a link called `entry`."""
+    return {
+        "/".join(parts) for parts in _LINK_DIRS
+        if os.path.islink(os.path.join(str(ws), *parts, entry))
+    }
+
+
+@requires_symlink
+def test_remove_project_keeps_same_named_layer_reflections(tmp_path, monkeypatch):
+    """A client layer and its project are routinely both called `acme` (KI-003).
+
+    The layer is reflected as `acme--<skill>` / `acme--<rule>` into the same
+    folders the project's imports use. Unplugging the project must take away
+    only the project's own links, without waiting for a sync to restore the
+    layer's.
+    """
+    ws = _bootstrap_workspace(tmp_path)
+    layer = _make_client_layer(tmp_path / "layers", "acme")
+    repo = _make_fake_project(tmp_path, "acme-repo")
+    _register_layer(ws, "acme", layer)
+    _patch_root(monkeypatch, ws)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project.main(["add_project.py", "acme", str(repo)]) == 0
+    _sync(ws)
+    all_five = {"/".join(p) for p in _LINK_DIRS}
+    assert _links_named(ws, "acme--jira-flow") == {
+        ".cursor/skills-cursor", ".claude/skills", ".agents/skills"}
+    assert _links_named(ws, "acme--acme-conventions.mdc") == {
+        ".cursor/rules", ".agents/rules"}
+    assert _links_named(ws, "acme--myskill")
+    assert _links_named(ws, "acme--rule.md")
+
+    with redirect_stdout(buf):
+        rc = remove_project.main(["remove_project.py", "acme"])
+    assert rc == 0, buf.getvalue()
+
+    kept = _links_named(ws, "acme--jira-flow") | _links_named(ws, "acme--acme-conventions.mdc")
+    assert kept == all_five, "the same-named layer's reflections were removed"
+    assert _links_named(ws, "acme--myskill") == set(), "project skill left behind"
+    assert _links_named(ws, "acme--rule.md") == set(), "project rule left behind"
+
+
+@requires_symlink
+def test_remove_project_named_like_a_skill_domain_keeps_domain_skills(tmp_path, monkeypatch):
+    """A project called like a skill domain shares the `<domain>--` prefix."""
+    ws = _bootstrap_workspace(tmp_path)
+    layer = tmp_path / "layers" / "core"
+    (layer / "skills" / "_domains" / "devops" / "x").mkdir(parents=True)
+    (layer / "skills" / "_domains" / "devops" / "x" / "SKILL.md").write_text("# x\n")
+    repo = _make_fake_project(tmp_path, "devops-repo")
+    _register_layer(ws, "core", layer)
+    _patch_root(monkeypatch, ws)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project.main(["add_project.py", "devops", str(repo)]) == 0
+    _sync(ws)
+    domain_dirs = {".cursor/skills-cursor", ".claude/skills", ".agents/skills"}
+    assert _links_named(ws, "devops--x") == domain_dirs
+
+    with redirect_stdout(buf):
+        assert remove_project.main(["remove_project.py", "devops"]) == 0
+
+    assert _links_named(ws, "devops--x") == domain_dirs, "domain skill removed"
+    assert _links_named(ws, "devops--myskill") == set()
+    assert _links_named(ws, "devops--rule.md") == set()
+
+
+@requires_symlink
+def test_remove_project_mounted_also_as_layer_keeps_layer_links(tmp_path, monkeypatch):
+    """One repository mounted both as layer `acme` and as project `acme`.
+
+    The layer's reflections then also resolve inside the removed project's
+    repository, so "resolves inside the repo" cannot tell them apart; only
+    "points into the workspace's own mesh/" can.
+    """
+    ws = _bootstrap_workspace(tmp_path)
+    repo = _make_fake_project(tmp_path, "acme-repo")
+    (repo / "skills" / "jira-flow").mkdir(parents=True)
+    (repo / "skills" / "jira-flow" / "SKILL.md").write_text("# jira flow\n")
+    (repo / "rules").mkdir()
+    (repo / "rules" / "acme-conventions.mdc").write_text("# conventions\n")
+    _register_layer(ws, "acme", repo)
+    _patch_root(monkeypatch, ws)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project.main(["add_project.py", "acme", str(repo)]) == 0
+    _sync(ws)
+
+    with redirect_stdout(buf):
+        assert remove_project.main(["remove_project.py", "acme"]) == 0
+
+    assert _links_named(ws, "acme--jira-flow") == {
+        ".cursor/skills-cursor", ".claude/skills", ".agents/skills"}
+    assert _links_named(ws, "acme--acme-conventions.mdc") == {
+        ".cursor/rules", ".agents/rules"}
+    assert _links_named(ws, "acme--myskill") == set()
+    assert _links_named(ws, "acme--rule.md") == set()
+
+
+@requires_symlink
+def test_remove_project_without_layer_removes_every_prefixed_link(tmp_path, monkeypatch):
+    """No layer: every `<name>--*` link goes, a dangling one included."""
+    ws = _bootstrap_workspace(tmp_path)
+    repo = _make_fake_project(tmp_path, "solo-repo")
+    _patch_root(monkeypatch, ws)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        assert add_project.main(["add_project.py", "solo", str(repo)]) == 0
+    dangling = ws / ".claude" / "skills" / "solo--gone"
+    os.symlink(str(tmp_path / "nowhere"), str(dangling))
+
+    with redirect_stdout(buf):
+        assert remove_project.main(["remove_project.py", "solo"]) == 0
+
+    for entry in ("solo--myskill", "solo--rule.md", "solo--gone"):
+        assert _links_named(ws, entry) == set(), entry
