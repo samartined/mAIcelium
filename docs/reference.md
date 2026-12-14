@@ -13,6 +13,8 @@ Quick-reference for all scripts, agent commands, rules, skills, and configuratio
 
 ```bash
 # Recommended — editable install; puts mai on PATH as a console-script entry point
+pipx install -e .
+# inside an activated virtual environment, pip works too
 pip install -e .
 
 # Zero-install alternative — run the committed shims from the checkout directly
@@ -23,7 +25,7 @@ mai.cmd        # Windows
 **Editable-only limitation:** a non-editable wheel (`pip install .` without `-e`) copies
 `maicelium_cli.py` to site-packages and severs its link to the `bin/` directory next to it.
 A detached install requires `MAICELIUM_ROOT` to be set explicitly, or `--root` to be passed.
-For normal workspace use, always use `pip install -e .`.
+For normal workspace use, always install editable (`pipx install -e .`, or `pip install -e .` inside a virtual environment). A plain `pip install` into the system Python fails on distributions that mark it externally managed (PEP 668); see `docs/getting-started.md`.
 
 ### Usage
 
