@@ -112,6 +112,10 @@ mAIcelium/
 | **Claude Code** | Planning, architecture, analysis | Symlinks in `.claude/skills/` (native skill discovery) + generated `.claude/rules/maicelium/` for rules, `.claude/projects-context.md` for project rules |
 | **Antigravity** | Refactoring, review, scoped tasks | Symlinks in `.agents/` (rules, skills, workflows, MCP) |
 
+<p align="center">
+  <img src="docs/assets/mAIcelium-ide-discovery.png" alt="IDE discovery mechanisms" width="720" />
+</p>
+
 ## Documentation
 
 - **[Architecture](docs/architecture.md)** — How the system works, with diagrams
@@ -131,6 +135,10 @@ By default, opening mAIcelium as a folder only shows its own git changes. To see
 The `.code-workspace` file is regenerated automatically by `add_project.py`, `remove_project.py`, and `sync_symlinks.py`. It is git-ignored since its content depends on which projects each user has active.
 
 ## Key commands
+
+<p align="center">
+  <img src="docs/assets/mAIcelium-project-flow.png" alt="Project plug/unplug flow" width="720" />
+</p>
 
 ### The `mai` CLI
 
