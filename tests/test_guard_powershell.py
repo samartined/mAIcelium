@@ -87,6 +87,18 @@ def test_a_cmdlet_after_cd_resolves_against_the_new_directory(tmp_path, template
     assert _powershell(command, ws) == "deny"
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["bash -c 'echo K=v > .env'", "bash -c 'git push -f origin main'", "sh -c 'rm -rf /'"],
+)
+def test_a_nested_bash_c_is_read_as_posix(tmp_path, command):
+    assert _powershell(command, tmp_path) == "deny"
+
+
+def test_pwsh_c_stays_unread(tmp_path):
+    assert _powershell("pwsh -c 'Set-Content -Path .env -Value x'", tmp_path) is None
+
+
 def test_a_cmdlet_write_after_an_unknown_cd_is_denied(tmp_path):
     assert _powershell("cd $dir; Set-Content -Path out.txt -Value x", tmp_path) == "deny"
 

@@ -2163,6 +2163,127 @@ def test_guard_bash_cd_in_a_subshell_does_not_leak(tmp_path, template):
     assert _decision(_bash(command, ws)) is None, command
 
 
+def _nest(command, levels):
+    """*command* wrapped in *levels* nested ``bash -c '...'``."""
+    import shlex
+
+    for _ in range(levels):
+        command = "bash -c " + shlex.quote(command)
+    return command
+
+
+# ---------------------------------------------------------------------------
+# guard_bash.py — commands passed to sh -c / bash -c (#59)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -c "git push -f origin main"',
+        "bash -c '\nset -e\ngit push -f origin main\n'",
+        "bash -xec 'git push --force origin master'",
+    ],
+)
+def test_guard_bash_nested_force_push_is_blocked(command):
+    assert _is_force_push_block(_guard_bash(command)), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sh -c 'rm -rf /'",
+        "bash -lc 'rm -rf /etc'",
+        "/bin/bash -c 'rm -rf /'",
+        "sudo bash -c 'rm -rf /'",
+        "env X=1 sh -c 'rm -rf /'",
+        "zsh -c 'rm -rf ~'",
+        "dash -c 'rm -rf /usr'",
+        "ksh -c 'rm -rf /var'",
+        "bash -o pipefail -c 'rm -rf /'",
+        "bash +o posix --rcfile x.rc -ec 'rm -rf /'",
+        "echo start; bash -c 'rm -rf dist & rm -rf /etc' | tee log.txt",
+    ],
+)
+def test_guard_bash_nested_rm_rf_is_blocked(command):
+    result = _guard_bash(command)
+    assert _is_block(result), command
+    assert "rm -rf" in _reason(result)
+
+
+def test_guard_bash_nested_redirection_gets_writes_decision(tmp_path):
+    bash = _bash("bash -c 'echo x > .env'", tmp_path)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(tmp_path / ".env", tmp_path))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "bash -c '\nset -e\necho K=v > .env\n'",
+        "bash -c 'cd {out} && echo x > passwd'",
+        "cd {out} && bash -c 'echo x > passwd'",
+        "sh -c 'cd sub && echo x > ../../elsewhere/passwd'",
+    ],
+)
+def test_guard_bash_nested_write_targets_are_judged(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    assert _is_block(_bash(template.format(out=out), ws)), template
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "bash -c 'ls -la'",
+        'bash -lc "make test"',
+        "bash -c 'cd {out}'; echo x > ok.txt",
+        "bash -c 'echo x > out.txt'",
+        "bash script.sh",
+        "bash -x script.sh",
+        'bash -c "$CMD"',
+        "bash -c \"`cat cmd.txt`\"",
+        # Quoted data in other commands stays data.
+        "git commit -m \"bash -c 'rm -rf /'\"",
+        'grep "sh -c" file',
+        "echo \"bash -c 'rm -rf /'\"",
+    ],
+)
+def test_guard_bash_nested_shell_allows_what_is_harmless(tmp_path, template):
+    ws, out = _cd_ws(tmp_path)
+    command = template.format(out=out)
+    assert _decision(_bash(command, ws)) is None, command
+
+
+def test_guard_bash_nested_shell_depth_three_is_read():
+    assert _is_block(_guard_bash(_nest("rm -rf /", 3)))
+    assert _decision(_guard_bash(_nest("ls", 3))) is None
+
+
+def test_guard_bash_nested_shell_deeper_than_three_is_denied():
+    result = _guard_bash(_nest("ls", 4))
+    assert _is_block(result)
+    assert "too deep" in _reason(result)
+
+
+# ---------------------------------------------------------------------------
+# guard_bash.py — a quoted word that spans lines is one word (#59)
+# ---------------------------------------------------------------------------
+
+
+def test_guard_bash_lines_inside_a_multiline_quote_are_data(tmp_path):
+    command = 'git commit -m "title\n\necho K=v > .env\n"'
+    assert _decision(_bash(command, tmp_path)) is None
+
+
+def test_guard_bash_redirection_after_a_multiline_quote_is_read(tmp_path):
+    command = 'python -c "\nimport sys\nprint(1)\n" > .env'
+    assert _decision(_bash(command, tmp_path)) == "ask"
+
+
+def test_guard_bash_an_unclosed_quote_does_not_hide_later_lines(tmp_path):
+    assert _is_block(_bash("echo it's\necho K=v > .env", tmp_path))
+
+
 def test_guard_bash_bare_cd_goes_home(tmp_path):
     ws, home = tmp_path / "ws", tmp_path / "home"
     ws.mkdir()

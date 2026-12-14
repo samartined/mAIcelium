@@ -194,6 +194,21 @@ destination, or when a refspec has an empty source (`:main`, `+:main`,
 a tag and is not blocked. `--prune` deletes branches no refspec names, and is
 not judged.
 
+**Commands passed to a shell** (#59): the command string of `sh`, `bash`,
+`zsh`, `dash` or `ksh` with `-c` (alone or in a cluster such as `-lc`, after
+the wrappers the guard knows, such as `sudo` or `env X=1`) goes through the
+whole evaluation as a command of its own: these patterns and the two layers
+below, starting in the directory tracked where the shell runs. The strictest
+decision wins, so `bash -c 'rm -rf /etc'` and `sh -c 'echo x > .env'` are
+denied. A quoted word that spans lines is one word, so a multi-line
+`bash -c '…'` is read too. A string nested more than 3 levels deep is denied as
+too deep to analyse. A string with `$` or a backtick (`bash -c "$CMD"`) depends
+on values the hook cannot know and is not read. Neither are `eval`, a script
+on stdin (`bash <<'EOF'`, `echo … | sh`, `bash -s`), `xargs sh -c`,
+`ssh host '…'`, `su -c`, or a shell started by another program
+(`docker run img sh -c …`). With the PowerShell tool, a nested `bash -c` is
+read as POSIX.
+
 `chmod 777`, force push and `mkfs`/`dd` match on the command with quoted phrases
 blanked. A quoted single word stays a word, so `git push --force origin "main"`
 still blocks. The SQL rule keeps quoted text, because SQL is normally passed
@@ -393,9 +408,10 @@ Accepted or mitigated, but not closed:
     are not tracked;
   - it does not resolve variables, globs or command substitution in targets;
   - a heredoc fed to an interpreter (`psql <<EOF`) is treated as data.
-- **Segment splitting and wrapped commands have gaps** (all open issues):
-  - a string passed to `bash -c` or `sh -c` is not analysed, so `bash -c 'rm -rf /etc'`
-    is not blocked (#59).
+- **Command strings handed to a shell in other ways are not read:** a `-c`
+  string with `$` or a backtick, `eval`, a script on stdin, `xargs sh -c`,
+  `ssh`, `su -c`, a shell started by another program, and PowerShell's
+  `pwsh -c`, `powershell -Command` and `cmd /c`.
 - **Segment splitting is quote-blind.** A separator inside a quoted argument
   (`echo "a & rm -rf /"`) splits the command too, which can only block more.
 - **Git pushes have gaps** (open issues):

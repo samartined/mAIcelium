@@ -106,6 +106,14 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
   * chmod 777
   * Relative write destinations after a literal cd (``cd /etc && echo x >
     passwd``, ``cd projects && ln -s ~ x``): see THREE LAYERS above.
+  * The command string of sh, bash, zsh, dash or ksh -c (also -lc, -ec, after
+    sudo/env/...): it goes through this whole evaluation as a command of its
+    own, starting in the directory tracked where the shell runs, and the
+    strictest decision wins (``bash -c 'rm -rf /etc'``, ``sh -c 'echo x >
+    .env'``). Options that take a value (-o, +o, -O, +O, --rcfile,
+    --init-file) are skipped with it. Nesting deeper than 3 is denied. A
+    quoted word that spans lines is read as one word, so a multi-line
+    ``bash -c '...'`` is read too.
 
 DOCUMENTED GAPS (not blocked — known best-effort limit)
 -------------------------------------------------------
@@ -136,6 +144,13 @@ DOCUMENTED GAPS (not blocked — known best-effort limit)
                                 body is not tracked; a cd is assumed to
                                 succeed; other ways to change directory are
                                 not read)
+  * bash -c "$CMD" ; bash -c 'echo $X; rm -rf /' ; bash -c "`cat f`"
+                               (a -c string with $ or a backtick depends on
+                                values unknown here, and is not read)
+  * eval 'rm -rf /' ; bash <<'EOF' ... ; echo 'rm -rf /' | sh ; bash -s ;
+    xargs sh -c '...' ; ssh host '...' ; su -c '...' ; docker run img sh -c
+    '...' ; pwsh -c ; powershell -Command ; cmd /c
+                               (other ways to hand a shell a command string)
   * git push --prune origin 'refs/heads/*:refs/heads/*'
                                (deletes remote branches that no refspec names;
                                 --mirror and --all likewise name none)
@@ -455,12 +470,52 @@ def _tokens(line):
     return out
 
 
+def _logical_lines(code):
+    """Split *code* at the line breaks the shell sees: a line break inside
+    quotes belongs to the quoted word (``bash -c '<newline>...'``).
+
+    One linear pass reads quotes, backslash escapes and comments the way the
+    tokenizer does (shlex in POSIX mode, where ``#`` starts a comment). A
+    backslash before a line break does not join the lines, as before. If a
+    quote is still open at the end, the lines from the last logical line on
+    are returned one by one, as they were read before this split existed.
+    """
+    lines, start, state, i, n = [], 0, None, 0, len(code)
+    while i < n:
+        c = code[i]
+        if state == "'":
+            if c == "'":
+                state = None
+        elif state == '"':
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                state = None
+        elif c == "\n":
+            lines.append(code[start:i])
+            start = i + 1
+        elif c in "'\"":
+            state = c
+        elif c == "\\" and code[i + 1 : i + 2] != "\n":
+            i += 1
+        elif c == "#":
+            end = code.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        i += 1
+    if state is None:
+        lines.append(code[start:])
+    else:
+        lines.extend(code[start:].split("\n"))
+    return lines
+
+
 def _sequence(code):
     """Yield the command in order: ("pipeline", [stage tokens, ...]) and
     ("sep", operator) for && || ; & ( ), with "\\n" after every line. Lines
     that shlex cannot parse (unbalanced quotes) are skipped: this layer is a
     speed-bump, and the pattern rules above still saw them."""
-    for line in code.split("\n"):
+    for line in _logical_lines(code):
         try:
             toks = _tokens(line)
         except ValueError:
@@ -813,6 +868,64 @@ def _command_decisions(located, ws_root, policy):
     return out
 
 
+# A command string passed to a shell with -c (#59) is a command in its own
+# right: it goes through the whole evaluation, patterns and structure, starting
+# in the directory tracked where the shell runs. Only a literal string is read:
+# one with $ or a backtick depends on values this hook cannot know.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_SHELL_OPTIONS_WITH_VALUE = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+_MAX_SHELL_DEPTH = 3
+
+
+def _shell_command_string(st):
+    """The command string of ``sh -c <string>`` (or bash, zsh, dash, ksh with
+    -c alone or in a cluster such as -lc), or None."""
+    if st.cmd not in _SHELLS:
+        return None
+    args, i, has_c = st.args, 0, False
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            i += 1
+            break
+        if a in _SHELL_OPTIONS_WITH_VALUE:
+            i += 2
+            continue
+        if a.startswith("--"):
+            i += 1
+            continue
+        if len(a) > 1 and a[0] in "-+":
+            has_c = has_c or (a[0] == "-" and "c" in a[1:])
+            # A cluster such as -eo takes the value of its o, like -o.
+            i += 2 if ("o" in a[1:] or "O" in a[1:]) else 1
+            continue
+        break
+    if has_c and i < len(args):
+        return args[i]
+    return None
+
+
+def _nested_decisions(located, payload, ws_root, policy, ctx):
+    out = []
+    for stages, cwd in located:
+        for st in stages:
+            inner = _shell_command_string(st)
+            if inner is None or "$" in inner or "`" in inner:
+                continue
+            if ctx.depth >= _MAX_SHELL_DEPTH:
+                out.append(
+                    policy.deny(
+                        f"Blocked: `{st.cmd} -c` nested more than {_MAX_SHELL_DEPTH} "
+                        f"levels deep is too deep to analyse. Run the inner "
+                        f"command directly."
+                    )
+                )
+                continue
+            nested = _Context(cwd, ctx.depth + 1)
+            out.append(_evaluate(inner, payload, ws_root, policy, None, nested))
+    return out
+
+
 def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None):
     """Decisions for where *code* (heredoc bodies already removed) writes.
 
@@ -822,6 +935,7 @@ def structural_decisions(code, payload, ws_root, policy, dialect=None, ctx=None)
         ctx = _Context(_payload_cwd(payload))
     located = list(_located_pipelines(code, ctx))
     out = _command_decisions(located, ws_root, policy)
+    out.extend(_nested_decisions(located, payload, ws_root, policy, ctx))
     for tok, path, agent, cwd in _write_targets(located):
         if path is None:
             if cwd is None and _needs_cwd(tok):
