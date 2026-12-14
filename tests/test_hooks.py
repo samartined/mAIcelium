@@ -713,6 +713,26 @@ def test_guard_bash_lone_ampersand_separates_commands(command):
     assert _is_block(result), f"Expected block for: {command}"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A quoted or escaped & is part of a word: the shell runs ONE push.
+        'git push -f "https://example.com/x?a=1&b=2" main',
+        'git push --force origin "feat&fix":main',
+        "git push -f 'https://example.com/x?a=1&b=2' main",
+        "git push -f https://example.com/x?a=1\\&b=2 main",
+        'git push origin --delete "a&b" main',
+    ],
+)
+def test_guard_bash_quoted_or_escaped_ampersand_does_not_split_a_push(command):
+    assert _is_block(_guard_bash(command)), command
+
+
+def test_guard_bash_unquoted_ampersand_still_splits_for_every_rule():
+    assert _decision(_guard_bash("git push origin dev & git checkout -f main")) is None
+    assert _is_block(_guard_bash("rm -rf dist & rm -rf /etc"))
+
+
 def test_guard_bash_lone_ampersand_keeps_force_flag_in_its_own_command():
     """`-f` and `main` come from two commands joined by `&`: not a force push."""
     result = _guard_bash("git push origin dev & git checkout -f main")

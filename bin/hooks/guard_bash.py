@@ -421,13 +421,18 @@ def split_heredocs(cmd):
 def _unquote_words(code):
     """Quoted single words become bare words (``"main"`` -> ``main``); quoted
     phrases (anything with whitespace) are blanked: they are messages, prompts
-    or source code passed as an argument, not commands."""
+    or source code passed as an argument, not commands. An ``&`` inside a
+    quoted word, or escaped with a backslash, is part of that word, so it
+    becomes ``_`` and does not split the segment the rules read
+    (``git push -f "https://x?a=1&b=2" main`` is one push)."""
 
     def repl(m):
         inner = m.group(0)[1:-1]
-        return inner if inner and not any(c.isspace() for c in inner) else '""'
+        if inner and not any(c.isspace() for c in inner):
+            return inner.replace("&", "_")
+        return '""'
 
-    return _QUOTED.sub(repl, code)
+    return _QUOTED.sub(repl, code).replace("\\&", "\\_")
 
 
 # ---------------------------------------------------------------------------
