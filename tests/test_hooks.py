@@ -2390,9 +2390,23 @@ def test_guard_bash_nested_string_with_an_expansion_is_still_read(tmp_path, comm
     assert _is_block(_bash(command, tmp_path)), command
 
 
+def test_guard_bash_nested_string_between_substitutions_is_read(tmp_path):
+    """Starting with $( and ending with ) does not make a string one expansion."""
+    bash = _bash("bash -c '$(true) echo x > .env $(true)'", tmp_path)
+    assert _is_block(bash)
+    assert _reason(bash) == _reason(_write(tmp_path / ".env", tmp_path))
+    assert _is_force_push_block(_bash("bash -c '$(true); git push -f origin main; $(true)'", tmp_path))
+
+
 @pytest.mark.parametrize(
     "command",
-    ['bash -c "$CMD"', "bash -c '${CMD}'", "sh -c \"$(cat cmd.txt)\"", "bash -c '`cat cmd.txt`'"],
+    [
+        'bash -c "$CMD"',
+        "bash -c '${CMD}'",
+        "sh -c \"$(cat cmd.txt)\"",
+        "bash -c '$(a $(b))'",
+        "bash -c '`cat cmd.txt`'",
+    ],
 )
 def test_guard_bash_nested_string_that_is_only_an_expansion_is_not_read(tmp_path, command):
     assert _decision(_bash(command, tmp_path)) is None, command

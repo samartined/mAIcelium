@@ -1003,9 +1003,27 @@ def _command_decisions(located, ws_root, policy):
 # that is nothing but an expansion ($CMD, ${CMD}, $(...), `...`) is not read:
 # the command it runs is not in the text.
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-_LONE_EXPANSION = re.compile(
-    r"\s*(?:\$(?:\w+|[@*#?$!-])|\$\{[^}]*\}|\$\(.*\)|`[^`]*`)\s*", re.DOTALL
-)
+_LONE_EXPANSION = re.compile(r"\s*(?:\$(?:\w+|[@*#?$!-])|\$\{[^}]*\}|`[^`]*`)\s*")
+
+
+def _is_lone_expansion(text):
+    """True if *text* is one expansion and nothing else: $VAR, ${...}, one
+    backtick pair, or one ``$( ... )`` whose closing parenthesis (nested ones
+    counted) is the last non-space character."""
+    if _LONE_EXPANSION.fullmatch(text):
+        return True
+    body = text.strip()
+    if not body.startswith("$("):
+        return False
+    depth = 0
+    for i, c in enumerate(body):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i == len(body) - 1
+    return False
 _SHELL_OPTIONS_WITH_VALUE = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 _MAX_SHELL_DEPTH = 3
 
@@ -1043,7 +1061,7 @@ def _nested_decisions(located, payload, ws_root, policy, ctx):
     for stages, dirs in located:
         for st in stages:
             inner = _shell_command_string(st)
-            if inner is None or _LONE_EXPANSION.fullmatch(inner):
+            if inner is None or _is_lone_expansion(inner):
                 continue
             if ctx.depth >= _MAX_SHELL_DEPTH:
                 out.append(
