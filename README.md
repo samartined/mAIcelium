@@ -57,10 +57,6 @@ mai sync
 # 7. Open this directory in your IDEs and start working
 ```
 
-<p align="center">
-  <img src="docs/assets/mAIcelium-project-flow.png" alt="Project plug/unplug flow" width="720" />
-</p>
-
 ## Workspace structure
 
 ```
@@ -139,6 +135,10 @@ By default, opening mAIcelium as a folder only shows its own git changes. To see
 The `.code-workspace` file is regenerated automatically by `add_project.py`, `remove_project.py`, and `sync_symlinks.py`. It is git-ignored since its content depends on which projects each user has active.
 
 ## Key commands
+
+<p align="center">
+  <img src="docs/assets/mAIcelium-project-flow.png" alt="Project plug/unplug flow" width="720" />
+</p>
 
 ### The `mai` CLI
 
