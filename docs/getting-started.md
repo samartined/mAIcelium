@@ -33,7 +33,7 @@ This gives you the workspace structure with all the scripts, rules, and skills a
 
 ```bash
 # Editable install — keeps mai on PATH and auto-resolves the workspace root
-pip install -e .
+pipx install -e .
 
 # Verify
 mai --version   # prints e.g. "mai 0.5.13"
@@ -43,12 +43,21 @@ mai --help      # lists all 13 verbs with aliases
 mai list
 ```
 
-**Zero-install alternative:** if you prefer not to use pip, run the committed shims directly
+**Why pipx:** recent Debian and Ubuntu releases, among other distributions,
+mark the system Python as externally managed (PEP 668), so a plain `pip install -e .`
+stops with `error: externally-managed-environment`. pipx installs `mai` into its own
+virtual environment and puts the command on your PATH without touching the system Python.
+Install it with `sudo apt install pipx && pipx ensurepath` on Debian or Ubuntu, or
+`brew install pipx && pipx ensurepath` on macOS, then open a new shell. Inside a virtual
+environment you have activated, `pip install -e .` works as well. Do not pass
+`--break-system-packages`: it overrides the very protection that error is there for.
+
+**Zero-install alternative:** if you prefer not to install anything, run the committed shims directly
 from the checkout — `./mai` on POSIX (already `chmod +x`) or `mai.cmd` on Windows.
 Both shims delegate to the same `maicelium_cli.py` entry point; no verb-dispatch logic
 lives in the shims themselves.
 
-**Windows note:** `pip install -e .` produces `mai.exe` as a console-script entry point.
+**Windows note:** the editable install produces `mai.exe` as a console-script entry point.
 The `mai.cmd` shim serves as the zero-install equivalent on Windows. It runs the CLI through
 `bin\py.cmd`, so it uses the first of `python3`, `python` and `py -3` that actually starts.
 

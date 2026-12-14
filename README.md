@@ -35,7 +35,8 @@ git clone https://github.com/your-user/mAIcelium.git
 cd mAIcelium
 
 # 2. (Recommended) Install the `mai` CLI — puts `mai` on your PATH
-pip install -e .
+pipx install -e .
+# or, inside a virtual environment: pip install -e .
 
 # 3. Initialize the workspace
 mai init
@@ -99,7 +100,7 @@ mAIcelium/
 ├── AGENTS.md                  # Agent permissions and coordination rules
 ├── maicelium_cli.py           # Entry point of the `mai` CLI
 ├── mai, mai.cmd               # Zero-install shims (POSIX, Windows) that call maicelium_cli.py
-├── pyproject.toml             # Packaging (`pip install -e .` installs `mai`)
+├── pyproject.toml             # Packaging (`pipx install -e .` installs `mai`)
 ├── WORKSPACE.md               # Dynamic state — active projects list
 └── mAIcelium.code-workspace   # Auto-generated multi-root workspace (git-ignored)
 ```
@@ -142,7 +143,7 @@ The `.code-workspace` file is regenerated automatically by `add_project.py`, `re
 
 ### The `mai` CLI
 
-Install once with `pip install -e .` (editable; recommended) to get `mai` on your PATH. Alternatively, run the committed `./mai` shim (POSIX) or `mai.cmd` (Windows) directly from the checkout without any install step.
+Install once with `pipx install -e .` (editable; recommended) to get `mai` on your PATH; inside a virtual environment, `pip install -e .` does the same. Alternatively, run the committed `./mai` shim (POSIX) or `mai.cmd` (Windows) directly from the checkout without any install step.
 
 ```bash
 mai --help          # show all verbs
