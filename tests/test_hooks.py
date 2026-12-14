@@ -1896,10 +1896,17 @@ def test_guard_bash_allows_other_remote_deletions(command):
     assert _decision(result) is None, result.stdout + result.stderr
 
 
-def test_guard_bash_push_arguments_end_at_the_next_git():
-    """The -f of a second git command is not a force flag of the push."""
-    result = _guard_bash("git push origin main $(git rev-parse -f HEAD)")
-    assert _decision(result) is None, result.stdout + result.stderr
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A word whose basename is git does not end the push's arguments.
+        "git push -f /srv/git main",
+        "git push --force origin wip/git main",
+        "git push -f https://example.com/acme/git main",
+    ],
+)
+def test_guard_bash_a_word_named_git_does_not_hide_the_branch(command):
+    assert _is_force_push_block(_guard_bash(command)), command
 
 
 def test_guard_bash_many_pushes_in_one_segment_stay_linear():

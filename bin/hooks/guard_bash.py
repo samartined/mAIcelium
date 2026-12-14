@@ -97,7 +97,8 @@ wrapper, or encoding tricks can still slip past or, in principle, mis-fire.
     cluster such as -uf), any --force* option or a "+" refspec, whose
     destination (the dst of src:dst, refs/heads/ dropped) is main or master.
     Global git options before the subcommand (``git -C <dir> push``) count.
-    A push's arguments end at the next ``git`` word of the segment.
+    Only the first push of a segment is read: a later one's arguments are a
+    suffix of its own.
   * Deleting main/master on the remote, per segment and on real words:
     --delete or -d (also in a cluster such as -qd) with main or master as a
     destination, or a refspec with an empty source (:main, +:main,
@@ -1094,20 +1095,23 @@ _GIT_OPTIONS_WITH_VALUE = frozenset(
 
 
 def _git_push_args(words):
-    """Yield the arguments of every ``git [global options] push`` in *words*.
+    """The arguments of the first ``git [global options] push`` in *words*,
+    to the end of the segment, or None.
 
-    A push's arguments end at the next ``git`` word: ``$(git rev-parse -f x)``
-    is another command, and stopping there keeps the work linear in the number
-    of pushes in a segment.
+    A later push's arguments are a suffix of these, and the push rules only
+    fire on more arguments, so reading the first push is enough. Reading every
+    push over the rest of the segment made the work grow with the square of
+    the number of pushes.
     """
-    starts = [i for i, word in enumerate(words) if os.path.basename(word) == "git"]
-    for n, i in enumerate(starts):
-        end = starts[n + 1] if n + 1 < len(starts) else len(words)
+    for i, word in enumerate(words):
+        if os.path.basename(word) != "git":
+            continue
         j = i + 1
-        while j < end and words[j].startswith("-"):
+        while j < len(words) and words[j].startswith("-"):
             j += 2 if words[j] in _GIT_OPTIONS_WITH_VALUE else 1
-        if j < end and words[j] == "push":
-            yield words[j + 1:end]
+        if j < len(words) and words[j] == "push":
+            return words[j + 1:]
+    return None
 
 
 def _is_force_option(arg):
@@ -1156,8 +1160,9 @@ def _pushes(cmd):
     are pushes too, so parentheses and backticks are dropped first.
     """
     for segment in _segments(cmd):
-        words = re.sub(r"[()`]", " ", segment).split()
-        yield from _git_push_args(words)
+        args = _git_push_args(re.sub(r"[()`]", " ", segment).split())
+        if args is not None:
+            yield args
 
 
 def _is_force_push_to_protected_branch(cmd):

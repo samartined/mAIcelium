@@ -184,8 +184,9 @@ A push counts as forced with `-f` (also inside a cluster such as `-uf`), any
 blocked when a forced refspec's destination (the `dst` of `src:dst`, with
 `refs/heads/` dropped) is `main` or `master`. Global options before `push`
 (`git -C <dir> push`) are skipped. `git push -f` with no refspec is not judged:
-its destination depends on the current branch. A push's arguments end at the
-next `git` word of the segment, so `$(git rev-parse -f x)` is not part of it.
+its destination depends on the current branch. A push's arguments run to the
+end of its segment, and only the first push of a segment is read: a later
+one's arguments are a suffix of the first one's.
 
 A push deletes `main` or `master` on the remote when it carries `--delete` or
 `-d` (also inside a cluster such as `-qd`) and names one of them as a
